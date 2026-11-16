@@ -20,7 +20,8 @@ Search best-hit annotations (Domain_Search features) mark the selected hits.
 hits; it does not enable the best-hit annotations, which are already present.
 
 When --max_hits is specified, it applies to the entire search, not individual references. Thus if you supply 5 reference profiles and --max_hits 100,
-at most 100 hits will be returned (not 500). 
+at most 100 hits will be returned (not 500). To keep the best hits of each reference
+separately, in one pass over the database, use domain_search_batch.
 
 When max_hits or pad are specified, hits will be sorted by best domain score and written after the entire search completes.
 If neither is set, then hits will be written on the fly, in input order.
@@ -38,7 +39,7 @@ representative in input order is kept.
 from jsonargparse import ActionConfigFile
 from jsonargparse.typing import NonNegativeFloat, PositiveFloat
 from domainator.cli.common import add_alphabet, add_dedup, add_input, add_seq_outputs, check_outputs, declare_outputs, reject_stdin, tool_parser
-from domainator.dedup import RecordDeduplicator, TopHits
+from domainator.dedup import RecordDeduplicator, TopHits, check_dedup
 from domainator.errors import InputError
 from domainator.outputs import SeqOutputs
 from domainator.seqio import parse_seqfiles, native_parser_available
@@ -49,12 +50,12 @@ from domainator.taxonomy.records import compile_taxonomy_filter
 from domainator.cli.common import add_taxonomy_filters, taxonomy_from_args
 from domainator.partial import PARTIAL_CHOICES
 from domainator.locations import WHERE_CHOICES
-from domainator.model import get_hit_names, set_dist_to_start
+from domainator.model import get_hit_names
 from domainator import select_by_cds
 from domainator import db_index
 from domainator import domainate
 import functools
-from typing import List, Tuple, Set, Optional, Iterable, Iterator, Union
+from typing import Callable, List, Tuple, Set, Optional, Iterable, Iterator, Union
 from domainator import extract_peptides
 from domainator.taxonomy import NCBITaxonomy
 from domainator.output_guardrails import add_max_output_gb_argument, max_output_gb_to_bytes
@@ -105,82 +106,84 @@ class _domain_search_worker():
             list of SeqRecords. When max_hits is set, at most max_hits records (the highest
             scoring of this task) are returned.
         """
-        if isinstance(task, list):
-            records = task
-        else:
-            path, offset, count = task
-            records = parse_seqfiles((path,), None, filetype_override=None, seek_to=offset, max_recs=count, default_molecule_type=self.fasta_type, genbank_parser="lean")
-        out = list()
         top_hits = TopHits(self.max_hits, self.dedup) if self.max_hits is not None else None
-
-        def _emit(record):
-            if top_hits is None:
-                out.append(record)
-            else:
-                top_hits.add(record)
-
-        for rec in domainate._domainate(
-                records, #TODO: clear best_domain_hit ?
-                references=None,
-                pre_parsed_references=self.references.get(),
-                z=self.z,
-                evalue=self.evalue,
-                max_overlap=self.max_overlap,
-                no_annotations=not self.add_annotations,
-                cpu=1,
-                batch_size=self.batch_size,
-                hits_only=True,
-                best_annotation=True,
-                gene_call=self.gene_call,
-                min_evalue=self.min_evalue,
-                max_mode=self.max_mode,
-                max_hits_per_contig=self.max_hits_per_contig,
-                allowed_taxids=self.allowed_taxids.get(),  # per-CDS / per-region pre-hmmer taxonomy filter
-                partial=self.partial,
-            ):
-            try:
-                if rec.annotations['molecule_type'] == "protein":
-                    if self.decoy_names is not None and get_hit_names(rec)[0] in self.decoy_names:
-                        continue
-                    set_dist_to_start(rec, 0)
-                    _emit(rec)
-                else: # it's a nucleotide, so pass it through select_by_cds
-                    if not self.translate: 
-                        for region in select_by_cds.select_by_cds(
-                            (rec,),
-                            cds_ids=None,
-                            domains=None,
-                            domain_expr=None,
-                            cds_range=self.cds_range,
-                            kb_range=self.kb_range,
-                            whole_contig=self.whole_contig,
-                            normalize_direction=self.normalize_direction,
-                            max_region_overlap=self.max_region_overlap,
-                            strand=self.strand,
-                            _from_domain_search=True,
-                            _domain_search_negatives=self.decoy_names
-                            ):
-                                _emit(region)
-                    else: # self.translate == True, so we need to translate it
-                        for peptide in extract_peptides.extract_peptides(
-                            (rec,),
-                            evalue=100000000,
-                            domains=None,
-                            cds_ids=None,
-                            keep_cds_feature=True,
-                            strand=self.strand,
-                            _from_domain_search=True,
-                            _domain_search_negatives=self.decoy_names
-                        ):
-                            set_dist_to_start(rec, 0)
-                            _emit(peptide)
-            except Exception as e:
-                e.add_note(f"while processing {rec.id}")
-                raise
+        out = list()
+        for rec in domainate._domainate(self._records(task), hits_only=True, **self._domainate_options()):
+            for hit in self._outputs_for(rec):
+                if top_hits is None:
+                    out.append(hit)
+                else:
+                    top_hits.add(hit)
         if top_hits is None:
             return out
         return top_hits.records()
- 
+
+    def _records(self, task) -> Iterable[SeqRecord]:
+        """The records of a task: a list of SeqRecords, or a (path, offset, count) partition."""
+        if isinstance(task, list):
+            return task
+        path, offset, count = task
+        return parse_seqfiles((path,), None, filetype_override=None, seek_to=offset, max_recs=count, default_molecule_type=self.fasta_type, genbank_parser="lean")
+
+    def _domainate_options(self) -> dict:
+        """The keywords of domainate._domainate for the search, except hits_only."""
+        return dict(
+            references=None,
+            pre_parsed_references=self.references.get(),
+            z=self.z,
+            evalue=self.evalue,
+            max_overlap=self.max_overlap,
+            no_annotations=not self.add_annotations,
+            cpu=1,
+            batch_size=self.batch_size,
+            best_annotation=True,
+            gene_call=self.gene_call,
+            min_evalue=self.min_evalue,
+            max_mode=self.max_mode,
+            max_hits_per_contig=self.max_hits_per_contig,
+            allowed_taxids=self.allowed_taxids.get(),  # per-CDS / per-region pre-hmmer taxonomy filter
+            partial=self.partial,
+        )
+
+    def _outputs_for(self, rec: SeqRecord) -> Iterator[SeqRecord]:
+        """The output records for one annotated record with hits: the record itself (a protein),
+        or the regions or peptides around its hits (a nucleotide contig)."""
+        try:
+            if rec.annotations['molecule_type'] == "protein":
+                if self.decoy_names is not None and get_hit_names(rec)[0] in self.decoy_names:
+                    return
+                yield rec
+            elif not self.translate:
+                yield from select_by_cds.select_by_cds(
+                    (rec,),
+                    cds_ids=None,
+                    domains=None,
+                    domain_expr=None,
+                    cds_range=self.cds_range,
+                    kb_range=self.kb_range,
+                    whole_contig=self.whole_contig,
+                    normalize_direction=self.normalize_direction,
+                    max_region_overlap=self.max_region_overlap,
+                    strand=self.strand,
+                    _from_domain_search=True,
+                    _domain_search_negatives=self.decoy_names
+                    )
+            else:
+                yield from extract_peptides.extract_peptides(
+                    (rec,),
+                    evalue=100000000,
+                    domains=None,
+                    cds_ids=None,
+                    keep_cds_feature=True,
+                    strand=self.strand,
+                    _from_domain_search=True,
+                    _domain_search_negatives=self.decoy_names
+                )
+        except Exception as e:
+            e.add_note(f"while processing {rec.id}")
+            raise
+
+
 class _partition_seqfile_worker():
     def __init__(self, cdss_per_partition):
         self.cdss_per_partition = cdss_per_partition
@@ -313,24 +316,60 @@ def domain_search(targets: Iterable[Union[SeqRecord, Tuple[str, int, int]]], *, 
         locations mark alignments, not necessarily the extent of the output sequence.
     """
 
+    check_search_options(max_hits, dedup, translate)
     deduplicator = RecordDeduplicator(dedup)
+    top_hits = TopHits(max_hits, dedup) if max_hits is not None else None
+    task_results = _search_task_results(
+        _domain_search_worker, targets, shared_references=shared_references(references), z=z, evalue=evalue,
+        max_hits=max_hits, max_overlap=max_overlap, cpu=cpu, batch_size=batch_size, add_annotations=add_annotations,
+        cds_range=cds_range, kb_range=kb_range, whole_contig=whole_contig, normalize_direction=normalize_direction,
+        translate=translate, gene_call=gene_call, min_evalue=min_evalue, ncbi_taxonomy=ncbi_taxonomy,
+        include_taxids=include_taxids, exclude_taxids=exclude_taxids, taxonomy_expr=taxonomy_expr,
+        taxonomy_unknown=taxonomy_unknown, alphabet=alphabet, max_mode=max_mode, max_region_overlap=max_region_overlap,
+        strand=strand, decoys=decoys, max_hits_per_contig=max_hits_per_contig, partial=partial, dedup=dedup)
+    # When max_hits is set, each list is already deduplicated and trimmed to that task's own
+    # top-max_hits (see _domain_search_worker), so the parent merges O(tasks * max_hits) records
+    # rather than every hit; the central heap below still selects the global top-max_hits.
+    for hits in task_results:
+        for rec in hits:
+            if top_hits is None:
+                if deduplicator.keep(rec):
+                    yield rec
+            else:
+                top_hits.add(rec)
+
+    if top_hits is not None:
+        yield from top_hits.records()
+
+
+def check_search_options(max_hits: Optional[int], dedup: str, translate: bool) -> None:
+    """Raise InputError for search options that don't go together."""
+    check_dedup(dedup)
     if dedup == "sequence_rc" and translate:
         raise InputError("--dedup sequence_rc is only supported for nucleotide output.")
     if max_hits is not None and max_hits < 1:
         raise InputError("max_hits must be at least 1.")
-    cpu = max(2, resolve_cpu(cpu))
 
+
+def shared_references(references: List[str]) -> Shared:
+    """The references for the search workers. Each worker process parses the references itself,
+    which is cheaper than pickling the parsed pyhmmer/pyinfernal objects; threads share one
+    parsed copy."""
+    return Shared(build=functools.partial(domainate.read_references, references, foldseek=None))
+
+
+def _search_task_results(worker_class, targets, *, shared_references: Shared, ncbi_taxonomy, include_taxids, exclude_taxids,
+                         taxonomy_expr, taxonomy_unknown, cpu, batch_size, alphabet, decoys, **options) -> Iterator:
+    """Search ``targets`` in a pool of ``worker_class`` workers (_domain_search_worker or a
+    subclass), and yield each task's result, as tasks finish. ``options`` are the other keywords
+    of the worker, as domain_search names them."""
+    cpu = max(2, resolve_cpu(cpu))
     allowed_taxids = compile_taxonomy_filter(ncbi_taxonomy, include_taxids, exclude_taxids,
                                             taxonomy_expr, taxonomy_unknown)
     ncbi_taxonomy = None
-
-    # Each worker process parses the references itself, which is cheaper than
-    # pickling the parsed pyhmmer/pyinfernal objects; threads share one parsed copy.
-    shared_references = Shared(build=functools.partial(domainate.read_references, references, foldseek=None))
     shared_taxids = Shared(allowed_taxids)
-
-    top_hits = TopHits(max_hits, dedup) if max_hits is not None else None
-    worker = _domain_search_worker(references=shared_references, allowed_taxids=shared_taxids, z=z, evalue=evalue, max_overlap=max_overlap, add_annotations=add_annotations, cds_range=cds_range, kb_range=kb_range, whole_contig=whole_contig, normalize_direction=normalize_direction, translate=translate, gene_call=gene_call, min_evalue=min_evalue, batch_size=batch_size, fasta_type=alphabet, max_mode=max_mode, max_region_overlap=max_region_overlap, strand=strand, decoy_names=decoys, max_hits_per_contig=max_hits_per_contig, max_hits=max_hits, partial=partial, dedup=dedup)
+    worker = worker_class(references=shared_references, allowed_taxids=shared_taxids, batch_size=batch_size,
+                          fasta_type=alphabet, decoy_names=decoys, **options)
 
     # Pool tuning notes:
     #   - Workers persist for the whole search, so the references parsed once per
@@ -342,21 +381,7 @@ def domain_search(targets: Iterable[Union[SeqRecord, Tuple[str, int, int]]], *, 
     #     is reserved one core rather than oversubscribing.
     workers = cpu - 1
     with make_pool(processes=workers, shared=[shared_references, shared_taxids]) as pool:
-        # When max_hits is set, each list is already deduplicated and
-        # trimmed to that task's own top-max_hits (see _domain_search_worker), so
-        # the parent merges O(tasks * max_hits) records rather than every hit; the
-        # central heap below still selects the global top-max_hits.
-        for hits in imap_bounded(pool, worker, _search_tasks(targets, batch_size, alphabet), max_pending=2 * workers):
-
-            for rec in hits:
-                if top_hits is None:
-                    if deduplicator.keep(rec):
-                        yield rec
-                else:
-                    top_hits.add(rec)
-
-    if top_hits is not None:
-        yield from top_hits.records()
+        yield from imap_bounded(pool, worker, _search_tasks(targets, batch_size, alphabet), max_pending=2 * workers)
 
 def get_input_molecule_types(input_files: List[str], default_molecule_type="protein") -> Set[str]:
     """reads the first record from each input file and gets the 'molecule_type' annotation
@@ -377,25 +402,26 @@ def get_input_molecule_types(input_files: List[str], default_molecule_type="prot
 
 
 
-def build_parser():
+def search_description(doc: str) -> str:
+    """A search command's description: ``doc``, after whether the native parser is installed."""
     if native_parser_available():
         parser_status = "Native (Rust) parser: installed (fast GenBank/FASTA parsing and offset scanning)."
     else:
         parser_status = ("Native (Rust) parser: NOT installed; using the slower Biopython parser. "
                          "See the README 'Native (Rust) acceleration' section to build it.")
-    parser = tool_parser(f"{parser_status}\n\n" + __doc__)
+    return f"{parser_status}\n\n" + doc
 
+
+def add_search_arguments(parser, *, add_outputs: Callable, max_hits_help: str):
+    """Add the options that domain_search and domain_search_batch share. ``add_outputs(parser)``
+    adds the command's outputs, after -r/--reference."""
     add_input(parser, "the genbank or fasta files to search. Genbank files can be nucleotide (with CDS annotations) or peptide. Fasta files can be protein or nucleotide; use --alphabet to specify which.", stdin=False)
     add_alphabet(parser)
     parser.add_argument('-r', '--reference', required=True, type=str,
                         default=None, nargs='+',
                         help="References to search for in the --input records. Supported types are protein HMMs, protein FASTA, nucleotide FASTA, nucleotide HMMs, and infernal CM files.")
 
-    add_seq_outputs(parser, genbank_help="Write the hits to this GenBank file. "
-                    "If the filename ends in .gz/.bgz, the output is written as BGZF (block-gzip): "
-                    "it is gunzip-readable and ~3-4x smaller, and can be used directly as a "
-                    "random-access, partitionable compressed input to a later domainator step.",
-                    fasta_help="Write the hits to this FASTA file.")
+    add_outputs(parser)
 
 
     parser.add_argument('-Z', default=1000, type=int, 
@@ -413,8 +439,7 @@ def build_parser():
     parser.add_argument('--max_mode', action="store_true", default=False,
                         help="Run hmmsearch, phmmer, or nhmmer in maximum sensitivity mode, which is much slower, but more sensitive.")
 
-    parser.add_argument('--max_hits', type=int, default=None,
-                        help="the maximum number of CDSs returned by the search, keeping the best-scoring ones by the bitscore of their best scoring profile. If not supplied, return all hits passing the evalue threshold.")
+    parser.add_argument('--max_hits', type=int, default=None, help=max_hits_help)
     
     parser.add_argument('--max_hits_per_contig', type=int, default=None,
                         help="the maximum number of independent hits per contig. For nucleotide contig-level hits, each non-overlapping hit region is treated as an independent hit. [default: unlimited]")
@@ -491,45 +516,44 @@ def build_parser():
     add_max_output_gb_argument(parser)
 
     parser.add_argument('--config', action=ActionConfigFile)
+
+
+def build_parser():
+    parser = tool_parser(search_description(__doc__))
+    add_search_arguments(
+        parser,
+        add_outputs=lambda parser: add_seq_outputs(
+            parser, genbank_help="Write the hits to this GenBank file. "
+            "If the filename ends in .gz/.bgz, the output is written as BGZF (block-gzip): "
+            "it is gunzip-readable and ~3-4x smaller, and can be used directly as a "
+            "random-access, partitionable compressed input to a later domainator step.",
+            fasta_help="Write the hits to this FASTA file."),
+        max_hits_help="the maximum number of CDSs returned by the search, keeping the best-scoring ones by the bitscore of their best scoring profile. If not supplied, return all hits passing the evalue threshold.")
     declare_outputs(parser, ["genbank_out", "fasta_out"])
     return parser
 
 
-def main(argv):
-    parser = build_parser()
-    params = parser.parse_args(argv)
+def prepare_search(parser, params) -> Tuple[Iterable[Tuple[str, int, int]], dict, dict]:
+    """Check the options that add_search_arguments adds, and prepare the search.
 
-    # parameter validation
+    Returns:
+        (partitions, search, reference_groups): the partitions of the input files to search,
+        the keywords of domain_search (and domain_search_batch) other than its targets, and
+        the references as domainate.read_references reads them.
+    """
     cpus = resolve_cpu(params.cpu)
-    check_outputs(parser, params)
     reject_stdin(parser, params.input, "it reads its input more than once (to count and partition it)")
 
     if params.evalue > 10:
         parser.error("-e/--evalue must be <= 10.")
     if params.Z == 0 and params.gene_call is not None:
         parser.error("-Z 0 can't be used with --gene_call: give the database size explicitly.")
-    
     if params.batch_size < 1:
         raise ValueError("batch_size must be > 0")
-
-    # Note: --max_output_gb is measured against UNCOMPRESSED GenBank size. For
-    # BGZF-compressed outputs (-o foo.gb.gz) the file on disk will be smaller than
-    # this limit (R1).
-    max_output_bytes = max_output_gb_to_bytes(params.max_output_gb)
-    mitigation_options = ["--max_hits", "--max_hits_per_contig", "--cds_range", "--kb_range"]
-    extra_guidance = None
-    if params.whole_contig:
-        extra_guidance = "Avoid --whole_contig on broad searches unless you expect very few hits."
-
     if params.max_hits is not None and params.max_hits < 1:
         parser.error("--max_hits must be at least 1. Leave it out to return all hits.")
-    max_hits = params.max_hits
-        
-    whole_contig = params.whole_contig
-    normalize_direction = not params.keep_direction
-    pad = params.pad
-    translate = params.translate
 
+    translate = params.translate
     kb_range, cds_range = select_by_cds.validate_range(params.kb_range, params.kb_up, params.kb_down, params.cds_range, params.cds_up, params.cds_down)
 
     # Expand each input to its shards: a logical database name (mydb.gb) resolves
@@ -542,42 +566,31 @@ def main(argv):
     domainate.validate_input_molecule_types(molecule_types, reference_groups)
     if len(molecule_types) > 1 and "protein" in molecule_types and not translate:
         raise ValueError("Inputs are a combination of DNA and protein sequences, but --translate is not set. This would lead to an output genbank file with mixed protein and DNA sequences.")
-    if ("protein" in molecule_types or translate) and (kb_range is not None or cds_range is not None or whole_contig or pad):
+    if ("protein" in molecule_types or translate) and (kb_range is not None or cds_range is not None or params.whole_contig or params.pad):
         raise ValueError("Protein sequence output is not compatible with neighborhood extraction or padding.")
     if params.dedup == "sequence_rc":
         if "protein" in molecule_types or translate:
             parser.error("--dedup sequence_rc is only supported for nucleotide output.")
-    
-
 
     partitions, Z = search_partitions(input_files, params.Z, params.batch_size, cpus)
 
-    ncbi_taxonomy = taxonomy_from_args(params)
-
-    decoy_names = list_and_file_to_dict_keys(params.decoys, params.decoys_file, as_set=True)
-
-    ### Run
-    outputs = SeqOutputs(params.genbank_out, params.fasta_out, max_output_bytes=max_output_bytes,
-                         mitigation_options=mitigation_options, extra_guidance=extra_guidance)
-    with outputs:
-        hits = domain_search(
-        partitions,
+    search = dict(
         references=params.reference,
         z=Z,
         evalue=params.evalue,
-        max_hits=max_hits,
+        max_hits=params.max_hits,
         max_overlap=params.max_overlap,
         cpu=cpus,
         batch_size=params.batch_size,
         add_annotations=params.add_annotations,
         cds_range=cds_range,
         kb_range=kb_range,
-        whole_contig=whole_contig,
-        normalize_direction=normalize_direction,
+        whole_contig=params.whole_contig,
+        normalize_direction=not params.keep_direction,
         translate=translate,
         gene_call=params.gene_call,
         min_evalue=params.min_evalue,
-        ncbi_taxonomy=ncbi_taxonomy,
+        ncbi_taxonomy=taxonomy_from_args(params),
         include_taxids=params.include_taxids,
         exclude_taxids=params.exclude_taxids,
         taxonomy_expr=params.taxonomy_expr,
@@ -586,9 +599,36 @@ def main(argv):
         max_mode=params.max_mode,
         max_region_overlap=params.max_region_overlap,
         strand=params.strand,
-        decoys=decoy_names,
+        decoys=list_and_file_to_dict_keys(params.decoys, params.decoys_file, as_set=True),
         max_hits_per_contig=params.max_hits_per_contig,
         partial=params.partial,
         dedup=params.dedup,
-        )
-        outputs.write_all(select_by_cds.deduplicate_and_pad(hits, pad=pad, anchor=params.anchor, best_first=True))
+    )
+    return partitions, search, reference_groups
+
+
+SEARCH_MITIGATION_OPTIONS = ["--max_hits", "--max_hits_per_contig", "--cds_range", "--kb_range"]
+"""The options the --max_output_gb error suggests, to make a search's output smaller."""
+
+
+def whole_contig_guidance(params) -> Optional[str]:
+    """Extra advice for the --max_output_gb error."""
+    if params.whole_contig:
+        return "Avoid --whole_contig on broad searches unless you expect very few hits."
+    return None
+
+
+def main(argv):
+    parser = build_parser()
+    params = parser.parse_args(argv)
+    check_outputs(parser, params)
+    partitions, search, _ = prepare_search(parser, params)
+
+    # Note: --max_output_gb is measured against UNCOMPRESSED GenBank size. For
+    # BGZF-compressed outputs (-o foo.gb.gz) the file on disk will be smaller than
+    # this limit (R1).
+    outputs = SeqOutputs(params.genbank_out, params.fasta_out, max_output_bytes=max_output_gb_to_bytes(params.max_output_gb),
+                         mitigation_options=SEARCH_MITIGATION_OPTIONS, extra_guidance=whole_contig_guidance(params))
+    with outputs:
+        hits = domain_search(partitions, **search)
+        outputs.write_all(select_by_cds.deduplicate_and_pad(hits, pad=params.pad, anchor=params.anchor, best_first=True))

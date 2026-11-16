@@ -150,7 +150,7 @@ try domainator seq_dist --symmetrize ""
 """
     result = subprocess.run(["bash", "-c", driver], capture_output=True, text=True, check=True)
     commands, choices = result.stdout.strip().split("\n")
-    assert commands.split() == ["domain_search"]
+    assert commands.split() == ["domain_search", "domain_search_batch"]
     assert choices.split() == ["max", "mean", "min", "none"]
 
 

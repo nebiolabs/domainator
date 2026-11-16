@@ -26,6 +26,7 @@ NOTES: genbank files that contain translation annotations in their CDS features 
     set is larger than your system memory (this may change in future versions).
 """
 import contextlib
+import copy
 import os
 import warnings
 import sys
@@ -819,7 +820,7 @@ def _nucleotide_contig_searchable(rec, allowed_taxids) -> bool:
     contig (gappy multi-source), a hit region resolves post-search to its longest covering
     source's taxon, or 32644 for an uncovered region / no-taxon source -- so the contig can be
     skipped pre-search only when none of those is allowed. Surviving gappy contigs are searched
-    and filtered per hit region in domainator_inner."""
+    and filtered per hit region in _annotate_contig."""
     if LeanFastaContig is not None and isinstance(rec, LeanFastaContig):
         return taxid_allowed(rec.taxid(), allowed_taxids, f"record {rec.id!r}")
     if LeanSearchContig is not None and isinstance(rec, LeanSearchContig):
@@ -1089,41 +1090,22 @@ def domainator_inner(contigs_list, proteins_list, nucleic_acid_list, infernal_nu
         : 
     """
     hits =  run_search(proteins_list, nucleic_acid_list, infernal_nucleic_acid_list, foldseek_list, reference_groups, evalue, cpu, z, min_evalue=min_evalue, max_mode=max_mode, foldseek_device=foldseek_device, foldseek_path=foldseek_path, prostt5_weights=prostt5_weights, prostt5_device=prostt5_device, profile_evalues=profile_evalues, bit_cutoffs=bit_cutoffs) # returns a dict of dicts of lists of SearchResults, where keys are contig_index, cds_index
-    
+    return _annotate_hits(contigs_list, hits, hits_only=hits_only, dropped_types=dropped_types, max_hits=max_hits,
+                          max_overlap=max_overlap, no_annotations=no_annotations, best_annotation=best_annotation,
+                          overlap_by_db=overlap_by_db, max_hits_per_contig=max_hits_per_contig, allowed_taxids=allowed_taxids)
+
+
+def _annotate_hits(contigs_list, hits, *, hits_only, dropped_types, **annotation) -> List[int]:
+    """Annotate the contigs of ``contigs_list`` with their ``hits`` (from run_search), replacing
+    each lean record that is returned by a full SeqRecord, and return the indices of the contigs
+    to yield: those with hits if ``hits_only``, else all. ``annotation`` is the keywords of
+    _annotate_contig."""
     for contig_id in hits:
-        contig = contigs_list[contig_id]
         # Hit-conversion boundary: a record only becomes a full SeqRecord once it
         # has a hit. Non-hit lean/search records are only materialized if they are returned (below).
-        contig = _materialize_lean_contig(contig, dropped_types)
+        contig = _materialize_lean_contig(contigs_list[contig_id], dropped_types)
         contigs_list[contig_id] = contig
-        if contig.annotations['molecule_type'] == "protein":
-            add_protein_annotations(contig, hits[contig_id][0], max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db)
-        else:
-            contig_hits = hits[contig_id].get(-1)
-            cds_hits = {feature_id: feature_hits for feature_id, feature_hits in hits[contig_id].items() if feature_id != -1}
-            if contig_hits and allowed_taxids is not None:
-                # Whole-contig nucleotide hits couldn't be taxonomy-filtered pre-search (the
-                # region is only known now). For GenBank records, drop hits whose region's
-                # longest covering source is not allowed (a no-op for single-source contigs
-                # that already passed pre-search; the real work is gappy multi-source contigs).
-                # FASTA records have no source features -- their per-record taxid was already
-                # checked pre-search -- so leave their hits alone.
-                sources = get_sources(contig)
-                if sources:
-                    # Use the mapped hit location (handles origin-spanning hits on circular
-                    # contigs, which build_contig_hit_location splits into a join) so the
-                    # region is resolved in the same coordinates as the source features.
-                    def _hit_allowed(h):
-                        loc = build_contig_hit_location(contig, h)
-                        region = [(int(p.start), int(p.end)) for p in loc.parts]
-                        return taxid_allowed(location_taxid(region, sources), allowed_taxids,
-                                             f"record {contig.id!r}, nucleotide hit {loc}")
-                    contig_hits = [h for h in contig_hits if _hit_allowed(h)]
-            if contig_hits:
-                add_contig_nucleic_acid_annotations(contig, contig_hits, max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db, max_hits_per_contig=max_hits_per_contig)
-            if cds_hits:
-                add_nucleic_acid_annotations(contig, cds_hits, max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db,
-                                             keep_contig_hits=bool(contig_hits))
+        _annotate_contig(contig, hits[contig_id], **annotation)
 
     if hits_only:
         return_contigs = sorted(hits.keys())
@@ -1133,6 +1115,82 @@ def domainator_inner(contigs_list, proteins_list, nucleic_acid_list, infernal_nu
             contigs_list[contig_id] = _materialize_lean_contig(contigs_list[contig_id], dropped_types)
 
     return return_contigs
+
+
+def split_hits_by_query(contig_hits: Dict[int, List[SearchResult]], decoys: AbstractSet[str] = frozenset()) -> Dict[str, Dict[int, List[SearchResult]]]:
+    """Split the hits of one contig (``{feature index: [hits]}``, as run_search gives them) by
+    query: each reference that is not a decoy. A query's hits are its own hits on the contig, with
+    every decoy hit on the contig beside them, as a search for that query and the decoys alone
+    would find them. Queries are in the order of their first hit; contigs where only decoys hit
+    have no queries."""
+    by_query: Dict[str, Dict[int, List[SearchResult]]] = {}
+    decoy_hits: Dict[int, List[SearchResult]] = {}
+    for feature_id, feature_hits in contig_hits.items():
+        for hit in feature_hits:
+            if hit.name in decoys:
+                decoy_hits.setdefault(feature_id, []).append(hit)
+            else:
+                by_query.setdefault(hit.name, {}).setdefault(feature_id, []).append(hit)
+    if decoy_hits:
+        by_query = {query: {feature_id: query_hits.get(feature_id, []) + decoy_hits.get(feature_id, [])
+                            for feature_id in contig_hits if feature_id in query_hits or feature_id in decoy_hits}
+                    for query, query_hits in by_query.items()}
+    return by_query
+
+
+def _annotate_hits_by_query(contigs_list, hits, *, decoys, dropped_types, **annotation) -> List[Tuple[str, SeqRecord]]:
+    """Like _annotate_hits with hits_only, but each contig is annotated separately for each
+    query that hit it (see split_hits_by_query), as a search for that query alone would annotate
+    it. Returns (query, annotated copy of the contig) pairs, in contig order."""
+    out = list()
+    for contig_id in sorted(hits):
+        by_query = split_hits_by_query(hits[contig_id], decoys)
+        if not by_query:
+            continue
+        contig = _materialize_lean_contig(contigs_list[contig_id], dropped_types)
+        for query, query_hits in by_query.items():
+            # The annotations add features and set annotations, so each query gets its own
+            # feature list and annotations; the features themselves are only read downstream.
+            record = copy.copy(contig)
+            record.features = list(contig.features)
+            record.annotations = dict(contig.annotations)
+            _annotate_contig(record, query_hits, **annotation)
+            out.append((query, record))
+    return out
+
+
+def _annotate_contig(contig: SeqRecord, contig_hits: Dict[int, List[SearchResult]], *, max_hits, max_overlap, no_annotations,
+                     best_annotation, overlap_by_db, max_hits_per_contig, allowed_taxids):
+    """Annotate ``contig`` (a full SeqRecord) with its hits: ``{feature index: [hits]}``, where
+    a protein's hits are at 0 and a nucleotide contig's contig-level hits at -1."""
+    if contig.annotations['molecule_type'] == "protein":
+        add_protein_annotations(contig, contig_hits[0], max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db)
+        return
+    cds_hits = {feature_id: feature_hits for feature_id, feature_hits in contig_hits.items() if feature_id != -1}
+    contig_hits = contig_hits.get(-1)
+    if contig_hits and allowed_taxids is not None:
+        # Whole-contig nucleotide hits couldn't be taxonomy-filtered pre-search (the
+        # region is only known now). For GenBank records, drop hits whose region's
+        # longest covering source is not allowed (a no-op for single-source contigs
+        # that already passed pre-search; the real work is gappy multi-source contigs).
+        # FASTA records have no source features -- their per-record taxid was already
+        # checked pre-search -- so leave their hits alone.
+        sources = get_sources(contig)
+        if sources:
+            # Use the mapped hit location (handles origin-spanning hits on circular
+            # contigs, which build_contig_hit_location splits into a join) so the
+            # region is resolved in the same coordinates as the source features.
+            def _hit_allowed(h):
+                loc = build_contig_hit_location(contig, h)
+                region = [(int(p.start), int(p.end)) for p in loc.parts]
+                return taxid_allowed(location_taxid(region, sources), allowed_taxids,
+                                     f"record {contig.id!r}, nucleotide hit {loc}")
+            contig_hits = [h for h in contig_hits if _hit_allowed(h)]
+    if contig_hits:
+        add_contig_nucleic_acid_annotations(contig, contig_hits, max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db, max_hits_per_contig=max_hits_per_contig)
+    if cds_hits:
+        add_nucleic_acid_annotations(contig, cds_hits, max_hits, max_overlap, no_annotations, best_annotation, overlap_by_db=overlap_by_db,
+                                     keep_contig_hits=bool(contig_hits))
 
 # Bases on each side of the origin of a circular contig that are searched for genes crossing it. Longer than nearly all genes.
 CIRCULAR_GENE_CALL_WINDOW = 20000
@@ -1388,11 +1446,71 @@ def _domainate(records: Iterable[SeqRecord], *, references: Optional[Iterable[st
         The annotated records (with ``hits_only``, only those with hits).
     """
 
+    annotation = _annotation_options(max_hits_per_cds, max_overlap, no_annotations, best_annotation, overlap_by_db, max_hits_per_contig, allowed_taxids)
+    for contigs_list, hits, dropped_types in _searched_batches(
+            records, references=references, z=z, evalue=evalue, cpu=cpu, batch_size=batch_size,
+            pre_parsed_references=pre_parsed_references, best_annotation=best_annotation, gene_call=gene_call,
+            min_evalue=min_evalue, allowed_taxids=allowed_taxids, max_mode=max_mode, foldseek=foldseek,
+            esm2_3di_weights=esm2_3di_weights, esm2_3di_device=esm2_3di_device, foldseek_device=foldseek_device,
+            partial=partial, foldseek_path=foldseek_path, prostt5_weights=prostt5_weights, prostt5_device=prostt5_device,
+            profile_evalues=profile_evalues, bit_cutoffs=bit_cutoffs):
+        for contig_id in _annotate_hits(contigs_list, hits, hits_only=hits_only, dropped_types=dropped_types, **annotation):
+            yield contigs_list[contig_id]
+
+
+def _annotation_options(max_hits_per_cds, max_overlap, no_annotations, best_annotation, overlap_by_db, max_hits_per_contig, allowed_taxids):
+    """The keywords of _annotate_contig, from the options of _domainate."""
+    return dict(max_hits=sys.maxsize if max_hits_per_cds is None else max_hits_per_cds, max_overlap=max_overlap,
+                no_annotations=no_annotations, best_annotation=best_annotation, overlap_by_db=overlap_by_db,
+                max_hits_per_contig=max_hits_per_contig, allowed_taxids=allowed_taxids)
+
+
+def _domainate_by_query(records: Iterable[SeqRecord], *, decoys: AbstractSet[str] = frozenset(),
+                        max_hits_per_cds: Optional[int] = None, max_overlap: float = 1, no_annotations: bool = False,
+                        best_annotation: bool = False, overlap_by_db: bool = False, max_hits_per_contig: Optional[int] = None,
+                        **search) -> Iterator[Tuple[str, SeqRecord]]:
+    """Search ``records`` once, and annotate each record with hits separately for each query
+    (reference) that hit it, as _domainate with ``hits_only`` would annotate it in a search for
+    that query alone. ``decoys`` are references that are not queries: each query's annotations
+    also have the decoy hits, as in a search for that query and the decoys.
+
+    ``search`` is the keywords of _domainate that are not listed here (``references``, ``z``,
+    ``evalue``, ...).
+
+    Yields:
+        (query, annotated copy of a record) pairs: the records in input order, and each
+        record's queries in the order of their first hit on it.
+    """
+    annotation = _annotation_options(max_hits_per_cds, max_overlap, no_annotations, best_annotation, overlap_by_db,
+                                     max_hits_per_contig, search.get("allowed_taxids"))
+    for contigs_list, hits, dropped_types in _searched_batches(records, best_annotation=best_annotation, **search):
+        yield from _annotate_hits_by_query(contigs_list, hits, decoys=decoys, dropped_types=dropped_types, **annotation)
+
+
+def _searched_batches(records: Iterable[SeqRecord], *, references: Optional[Iterable[str]], z: int, evalue: float = 0.001,
+                      cpu: int = 0, batch_size: int = 10000, pre_parsed_references: Optional[Dict[str, Dict[str, Any]]] = None,
+                      best_annotation: bool = False, gene_call: Optional[str] = None, min_evalue: float = 0.0,
+                      allowed_taxids: Optional[Union[AbstractSet[int], TaxonomyFilter]] = None,
+                      max_mode: bool = False, foldseek: Optional[List[str]] = None,
+                      esm2_3di_weights: Optional[str] = None, esm2_3di_device: str = "cuda:0",
+                      foldseek_device: str = "cpu", partial: str = "include",
+                      foldseek_path: Optional[str] = None, prostt5_weights: Optional[str] = None,
+                      prostt5_device: str = "cpu", profile_evalues: Optional[Dict[Tuple[str, str], float]] = None,
+                      bit_cutoffs: Optional[str] = None) -> Iterator[Tuple[List[SeqRecord], Dict, Set[str]]]:
+    """Prepare ``records`` for searching and search them in batches of about ``batch_size``
+    proteins (see _domainate for the keywords).
+
+    Yields:
+        (contigs, hits, dropped_types) for each batch: the batch's records (lean or full), the
+        run_search hits by contig index and feature index, and the feature types cleared before
+        indexing, which _materialize_lean_contig needs.
+    """
     cpu = resolve_cpu(cpu)
     if bit_cutoffs not in (None, *BIT_CUTOFFS):
         raise ValueError(f"bit_cutoffs must be one of {', '.join(BIT_CUTOFFS)}, not {bit_cutoffs}")
-    if max_hits_per_cds is None:
-        max_hits_per_cds = sys.maxsize
+    search = dict(evalue=evalue, cpu=cpu, z=z, min_evalue=min_evalue, max_mode=max_mode, foldseek_device=foldseek_device,
+                  foldseek_path=foldseek_path, prostt5_weights=prostt5_weights, prostt5_device=prostt5_device,
+                  profile_evalues=profile_evalues, bit_cutoffs=bit_cutoffs)
     if references is None and foldseek is None:
         reference_groups = pre_parsed_references
     else:
@@ -1471,7 +1589,7 @@ def _domainate(records: Iterable[SeqRecord], *, references: Optional[Iterable[st
         # Whole-contig nucleotide search can't pre-filter per region (the hit envelope is
         # unknown until after the search), so we only skip a contig pre-search when its
         # taxonomy excludes it entirely; surviving contigs are post-filtered per hit region
-        # in domainator_inner. _nucleotide_contig_searchable returns False to skip.
+        # in _annotate_contig. _nucleotide_contig_searchable returns False to skip.
         nucleotide_ok = allowed_taxids is None or _nucleotide_contig_searchable(rec, allowed_taxids)
         if "nhmmer" in reference_groups and rec.annotations['molecule_type'] != "protein" and nucleotide_ok:
             nucleic_acid_list.append(get_pyhmmer_digital_nucleotide_sequence(f"{contig_index},contig,{len(rec)}", get_contig_search_sequence(rec, nhmmer_extension)))
@@ -1479,19 +1597,16 @@ def _domainate(records: Iterable[SeqRecord], *, references: Optional[Iterable[st
             infernal_nucleic_acid_list.append(get_pyhmmer_digital_nucleotide_sequence(f"{contig_index},contig,{len(rec)}", get_contig_search_sequence(rec, infernal_extension), pyhmmer.easel.Alphabet.rna()))
         contig_index += 1
         if len(proteins_list) >= batch_size:
-            return_contigs = domainator_inner(contigs_list, proteins_list, nucleic_acid_list, infernal_nucleic_acid_list, foldseek_list, reference_groups, evalue, cpu, z, hits_only, no_annotations, max_hits_per_cds, max_overlap, best_annotation, min_evalue=min_evalue, max_mode=max_mode, overlap_by_db=overlap_by_db, max_hits_per_contig=max_hits_per_contig, foldseek_device=foldseek_device, dropped_types=dropped_types, allowed_taxids=allowed_taxids, foldseek_path=foldseek_path, prostt5_weights=prostt5_weights, prostt5_device=prostt5_device, profile_evalues=profile_evalues, bit_cutoffs=bit_cutoffs)
-            for contig_id in return_contigs:
-                yield contigs_list[contig_id]
+            yield contigs_list, run_search(proteins_list, nucleic_acid_list, infernal_nucleic_acid_list, foldseek_list, reference_groups, **search), dropped_types
             contigs_list = list()
             proteins_list = list()
             nucleic_acid_list = list()
             infernal_nucleic_acid_list = list()
             foldseek_list = list()
             contig_index = 0
-    
-    return_contigs = domainator_inner(contigs_list, proteins_list, nucleic_acid_list, infernal_nucleic_acid_list, foldseek_list, reference_groups, evalue, cpu, z, hits_only, no_annotations, max_hits_per_cds, max_overlap, best_annotation, min_evalue=min_evalue, max_mode=max_mode, overlap_by_db=overlap_by_db, max_hits_per_contig=max_hits_per_contig, foldseek_device=foldseek_device, dropped_types=dropped_types, allowed_taxids=allowed_taxids, foldseek_path=foldseek_path, prostt5_weights=prostt5_weights, prostt5_device=prostt5_device, profile_evalues=profile_evalues, bit_cutoffs=bit_cutoffs)
-    for contig_id in return_contigs:
-        yield contigs_list[contig_id]
+
+    yield contigs_list, run_search(proteins_list, nucleic_acid_list, infernal_nucleic_acid_list, foldseek_list, reference_groups, **search), dropped_types
+
 
 def build_parser():
     parser = tool_parser(__doc__)

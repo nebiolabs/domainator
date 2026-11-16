@@ -9,6 +9,8 @@ Each command is also a function: `from domainator.<command> import <command>`. I
 
 ::: domainator.domain_search.domain_search
 
+::: domainator.domain_search_batch.domain_search_batch
+
 ::: domainator.find_features.find_features
 
 ::: domainator.find_systems.find_systems

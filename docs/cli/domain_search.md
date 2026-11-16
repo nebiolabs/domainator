@@ -26,7 +26,8 @@ Search best-hit annotations (Domain_Search features) mark the selected hits.
 hits; it does not enable the best-hit annotations, which are already present.
 
 When --max_hits is specified, it applies to the entire search, not individual references. Thus if you supply 5 reference profiles and --max_hits 100,
-at most 100 hits will be returned (not 500). 
+at most 100 hits will be returned (not 500). To keep the best hits of each reference
+separately, in one pass over the database, use domain_search_batch.
 
 When max_hits or pad are specified, hits will be sorted by best domain score and written after the entire search completes.
 If neither is set, then hits will be written on the fly, in input order.

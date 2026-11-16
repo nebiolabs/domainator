@@ -61,7 +61,7 @@ Each parameter:
 | `kind` | `flag` (on or off), `value`, `path`, or `columns` (see below). |
 | `type` | `string`, `integer`, `number` or `boolean`. |
 | `min`, `max`, `exclusive_min` | Bounds, when the option has them. |
-| `role` | For a `path`: `input` (a file to read), `output` (a file to write), `directory`, or `program` (an external program's executable). |
+| `role` | For a `path`: `input` (a file to read), `output` (a file to write, or a directory to write files into; see `directory` below), `directory`, or `program` (an external program's executable). |
 | `multiple` | `true` if the option takes a list of values. |
 | `count` | For an option that takes exactly this many values (more than one). |
 | `required` | `true` if the command needs it. |
@@ -69,6 +69,7 @@ Each parameter:
 | `choices` | The allowed values, when there is a fixed list. |
 | `stdin` | For `input`: whether `-` (standard input) is accepted. Commands that read their input more than once need a file. |
 | `stdout` | For an output: whether `-` (standard output) is accepted. At most one output can be standard output. |
+| `directory` | For an output: `true` if it names a directory, which the command creates if needed and writes several files into (e.g. `domain_search_batch --genbank_dir_out`). Missing for an output that is one file. |
 | `sets` | For a `flag`: the value it sets when given (`true` for `--x`, `false` for `--no_x`). |
 | `negative_flags` | For a switch, the flags that turn it off (`--no_<name>`). |
 

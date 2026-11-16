@@ -7,6 +7,12 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
 ## Unreleased
 
 ### Added
+- `domain_search_batch`: search a database for many references in one pass. Each reference
+  (each HMM, covariance model, or reference sequence) is a query that gets the hits
+  `domain_search` would find for it alone, with its own `--max_hits`, but the database is read
+  and parsed only once. `--genbank_dir_out`/`--fasta_dir_out` write a file per query;
+  `-o`/`--fasta_out` write the hits of every query to one file.
+- The tool manifest marks an output that is a directory with `"directory": true`.
 - Systems: sets of domains found together in one neighborhood, such as defense systems,
   operons and toxin/antitoxin pairs. `find_systems` finds them in domain-annotated records and
   writes `Domain_System` features. Models come from a system model file (a new YAML format,

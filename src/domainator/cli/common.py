@@ -128,17 +128,20 @@ def add_input(parser, help: str, *, multiple: bool = True, required: bool = True
 
 
 def add_output(parser, content: str, help: str, *, primary: bool = False, required: bool = False,
-               dest: Optional[str] = None, stdout: bool = True):
+               dest: Optional[str] = None, stdout: bool = True, directory: bool = False):
     """Add ``--<content>_out`` (and ``-o`` for the command's main output).
 
     ``stdout=False`` for an output that cannot be written to standard output; ``check_outputs``
-    then refuses ``-`` for it.
+    then refuses ``-`` for it. ``directory=True`` for an output that is a directory the command
+    writes files into, which is never standard output.
     """
+    stdout = stdout and not directory
     flags = (["-o"] if primary else []) + [f"--{content}_out"]
     kwargs = {"dest": dest} if dest else {}
     action = parser.add_argument(*flags, type=str, default=None, required=required,
                                  help=help + (" Use - for standard output." if stdout else ""), **kwargs)
     action.stdout = stdout
+    action.directory = directory
     return action
 
 

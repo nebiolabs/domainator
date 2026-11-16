@@ -33,6 +33,7 @@ TOOLS: Dict[str, Tool] = {
     # annotate
     "domainate": Tool("domainate", "annotate", "Annotate contigs or proteins with reference hits, retaining records without hits."),
     "domain_search": Tool("domain_search", "annotate", "Select matching sequence records or hit neighborhoods; optionally translate CDS hits."),
+    "domain_search_batch": Tool("domain_search_batch", "annotate", "Search a database for many references in one pass, keeping each reference's hits apart."),
     "find_features": Tool("find_features", "annotate", "Annotate transmembrane regions, signal peptides, and other sequence features."),
     "find_systems": Tool("find_systems", "annotate", "Annotate systems: domains found together in one neighborhood, in already-annotated records."),
     "structure_domainate": Tool("structure_domainate", "annotate", "Annotate structure-derived protein records, retaining records without hits."),

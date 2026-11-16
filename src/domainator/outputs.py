@@ -49,6 +49,18 @@ def output_file(path: str):
     output.finish(success=True)
 
 
+class OutputBudget:
+    """A ``--max_output_gb`` limit shared by several SeqOutputs: on the bytes they write in all.
+
+    Args:
+        max_output_bytes: the limit, or None for no limit.
+    """
+
+    def __init__(self, max_output_bytes: Optional[int] = None):
+        self.max_output_bytes = max_output_bytes
+        self.bytes_written = 0
+
+
 class SeqOutputs:
     """Writes records to a GenBank output, a FASTA output, or both, in one pass.
 
@@ -60,6 +72,7 @@ class SeqOutputs:
         genbank: path of the GenBank output, ``-`` for standard output, or None.
         fasta: path of the FASTA output, ``-`` for standard output, or None.
         max_output_bytes: limit on the total bytes written to all outputs, or None.
+        budget: an OutputBudget shared with other SeqOutputs, in place of ``max_output_bytes``.
         output_description, mitigation_options, extra_guidance: for the size-limit error message.
         default_molecule_type: GenBank molecule type for records that do not have one.
     """
@@ -67,10 +80,12 @@ class SeqOutputs:
     def __init__(self, genbank: Optional[str] = None, fasta: Optional[str] = None, *,
                  max_output_bytes: Optional[int] = None, output_description: Optional[str] = None,
                  mitigation_options: Sequence[str] = (), extra_guidance: Optional[str] = None,
-                 default_molecule_type: str = "DNA"):
+                 default_molecule_type: str = "DNA", budget: Optional[OutputBudget] = None):
+        if budget is not None and max_output_bytes is not None:
+            raise ValueError("Give max_output_bytes or budget, not both.")
         self.genbank_path = genbank
         self.fasta_path = fasta
-        self.max_output_bytes = max_output_bytes
+        self.budget = budget if budget is not None else OutputBudget(max_output_bytes)
         self.output_description = output_description or " and ".join(
             f"{kind} output '{path}'" for kind, path in (("GenBank", genbank), ("FASTA", fasta)) if path is not None)
         self.mitigation_options = list(mitigation_options)
@@ -104,13 +119,14 @@ class SeqOutputs:
             texts.append((self._fasta, buffer.getvalue()))
         record_bytes = sum(len(text) for _, text in texts)  # GenBank and FASTA are ASCII
         enforce_output_limit(
-            projected_bytes=self.bytes_written + record_bytes,
-            max_output_bytes=self.max_output_bytes,
+            projected_bytes=self.budget.bytes_written + record_bytes,
+            max_output_bytes=self.budget.max_output_bytes,
             output_description=self.output_description,
             mitigation_options=self.mitigation_options,
             extra_guidance=self.extra_guidance,
         )
         self.bytes_written += record_bytes
+        self.budget.bytes_written += record_bytes
         for output, text in texts:
             output.handle.write(text)
 

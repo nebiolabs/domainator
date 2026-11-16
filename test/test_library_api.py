@@ -16,6 +16,7 @@ from domainator.cli.registry import TOOLS
 NOT_OPTIONS = {
     "domainate": {"z", "pre_parsed_references", "best_annotation", "max_hits_per_contig"},
     "domain_search": {"z", "ncbi_taxonomy", "normalize_direction"},
+    "domain_search_batch": {"z", "ncbi_taxonomy", "normalize_direction"},
     "structure_domainate": {"aligner", "keep_db"},
     "structure_search": {"aligner", "keep_db"},
     "clean_sequences": {"stats"},
