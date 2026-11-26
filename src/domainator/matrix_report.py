@@ -340,7 +340,7 @@ def matrix_report(matrix:DataMatrix, *, text_out_handle: Optional[TextIO] = None
         progress_callback("building maximum spanning tree")
     stage_start = perf_counter()
     tree = MaxTree(edge_table)
-    _record_stage_timing(stage_timings, "build_max_tree", stage_start, n_mst_edges=len(tree.mst_edges))
+    _record_stage_timing(stage_timings, "build_max_tree", stage_start, n_mst_edges=len(tree.mst))
     component_summary = component_size_summary_by_threshold(tree, merge_impact_metric=merge_impact_metric)
     mst_knn_config = None
     mst_knn_counts = None

@@ -377,6 +377,173 @@ def test_max_tree_warns_when_zero_edges_are_included():
     assert tree.mst_edges == [(0, 1, 5.0), (1, 2, 0.0)]
 
 
+def _tied_symmetric_matrix(n, seed, n_distinct=4, density=0.5, negative=False):
+    """A symmetric matrix with few distinct scores, so most edges are tied."""
+    rng = np.random.default_rng(seed)
+    values = rng.integers(1, n_distinct + 1, size=(n, n)).astype(float)
+    if negative:
+        values -= (n_distinct + 1) / 2  # some negative scores, none zero
+    upper = np.triu(values, k=1)
+    upper[rng.random((n, n)) >= density] = 0
+    return upper + upper.T
+
+
+def _reference_sorted_edges(dense):
+    """Edges of the lower triangle, row-major, sorted stable ascending by score, then reversed."""
+    edges = [(r, c, dense[r, c]) for r in range(dense.shape[0]) for c in range(r) if dense[r, c] != 0]
+    edges = sorted(edges, key=lambda edge: edge[2])[::-1]
+    return (np.array([e[0] for e in edges], dtype=np.int64), np.array([e[1] for e in edges], dtype=np.int64),
+            np.array([e[2] for e in edges], dtype=float))
+
+
+@pytest.fixture(params=["argsort", "radix"])
+def edge_sort_path(request, monkeypatch):
+    """Run a test with the numpy argsort and again with the numba radix sort."""
+    import domainator.data_matrix
+    if request.param == "radix":
+        monkeypatch.setattr(domainator.data_matrix, "_RADIX_MIN_EDGES", 0)
+    return request.param
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("negative", [False, True])
+def test_sorted_undirected_edges_tie_order_matches_reference(seed, negative, edge_sort_path):
+    dense = _tied_symmetric_matrix(40, seed, negative=negative)
+    names = [str(i) for i in range(len(dense))]
+    expected = _reference_sorted_edges(dense)
+    for data in (dense, scipy.sparse.csr_array(dense)):
+        edges = DataMatrix(data, names, names).sorted_undirected_edges(skip_zeros=True, agg=max)
+        assert np.array_equal(edges.source, expected[0])
+        assert np.array_equal(edges.target, expected[1])
+        assert np.array_equal(edges.score, expected[2])
+
+
+def test_radix_edge_order_matches_numpy_stable_argsort():
+    """Ties, -0.0 == 0.0, infinities and NaNs (last, stable) are ordered exactly as numpy orders them."""
+    from domainator._edge_sort import stable_argsort
+    rng = np.random.default_rng(3)
+    specials = np.array([0.0, -0.0, np.inf, -np.inf, np.nan, -np.nan, 1e-310, -1e-310, 5e300, -5e300])
+    pools = [
+        rng.integers(0, 5, size=5000).astype(float),  # heavy ties
+        rng.choice(specials, size=5000),
+        np.concatenate([rng.normal(size=3000), rng.choice(specials, size=2000)]),
+        np.full(1000, 181.0),  # every digit constant: no pass runs
+        np.zeros(0),
+        np.array([np.nan]),
+    ]
+    for scores in pools:
+        rng.shuffle(scores)
+        assert np.array_equal(stable_argsort(scores), np.argsort(scores, kind="stable"))
+        # a non-contiguous view is accepted too
+        assert np.array_equal(stable_argsort(scores[::2]), np.argsort(scores[::2], kind="stable"))
+
+
+@pytest.mark.parametrize("lower_bound", [None, 2.0])
+def test_sorted_undirected_edges_from_upper_triangle_file_does_not_mirror(tmp_path, lower_bound, edge_sort_path):
+    dense = _tied_symmetric_matrix(30, 11)
+    np.fill_diagonal(dense, 9.0)  # the diagonal is stored too, and never becomes an edge
+    names = [f"n{i}" for i in range(len(dense))]
+    path = tmp_path / "symmetric.hdf5"
+    DataMatrix(dense, names, names, data_type="score").write(path)
+    expected_dense = dense.copy()
+    if lower_bound is not None:
+        expected_dense[expected_dense <= lower_bound] = 0
+    expected = DataMatrix(expected_dense, names, names).sorted_undirected_edges(skip_zeros=True, agg=max)
+
+    matrix = DataMatrix.from_file(path, lower_bound=lower_bound)
+    assert matrix.shape == dense.shape and len(matrix) == len(dense)
+    edges = matrix.sorted_undirected_edges(skip_zeros=True, agg=max)
+    assert matrix._upper is not None  # none of the above needed the full matrix
+    assert np.array_equal(edges.source, expected.source)
+    assert np.array_equal(edges.target, expected.target)
+    assert np.array_equal(edges.score, expected.score)
+
+    assert np.array_equal(matrix.data.toarray(), expected_dense)  # first full access mirrors
+    assert matrix._upper is None
+    mirrored = matrix.sorted_undirected_edges(skip_zeros=True, agg=max)
+    assert np.array_equal(mirrored.source, expected.source)
+    assert np.array_equal(mirrored.target, expected.target)
+
+
+def _reference_max_tree_arrays(sorted_edges):
+    """The Kruskal scan MaxTree ran in Python before it was compiled with numba."""
+    parent = list(range(sorted_edges.n_nodes))
+
+    def find(x):
+        while parent[x] != x:
+            x = parent[x]
+        return x
+
+    mst_edges, edges_above, mst_above = [], [], []
+    edge_count = 0
+    group_score = None
+    group_edges_above = group_mst_above = 0
+    for edge_i in range(len(sorted_edges)):
+        node_1 = int(sorted_edges.source[edge_i])
+        node_2 = int(sorted_edges.target[edge_i])
+        score = float(sorted_edges.score[edge_i])
+        edge_count += 1
+        if score != group_score:
+            group_score = score
+            group_edges_above = edge_i
+            group_mst_above = len(mst_edges)
+        root_1, root_2 = find(node_1), find(node_2)
+        if root_1 != root_2:
+            parent[root_1] = root_2
+            mst_edges.append((node_1, node_2, score, edge_count))
+            edges_above.append(group_edges_above)
+            mst_above.append(group_mst_above)
+            edge_count = 0
+    return (np.asarray(mst_edges, dtype=float).reshape(-1, 4), np.asarray(edges_above, dtype=np.int64),
+            np.asarray(mst_above, dtype=np.int64))
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("density", [0.05, 0.3, 1.0])  # sparse ones are disconnected forests
+def test_max_tree_matches_reference_kruskal(seed, density):
+    dense = _tied_symmetric_matrix(60, seed, n_distinct=3, density=density)
+    names = [str(i) for i in range(len(dense))]
+    sorted_edges = DataMatrix(dense, names, names).sorted_undirected_edges(skip_zeros=True, agg=max)
+    expected_edges, expected_above, expected_mst_above = _reference_max_tree_arrays(sorted_edges)
+
+    tree = MaxTree(sorted_edges)
+    assert tree.edges.dtype == float and tree.edges.shape == expected_edges.shape
+    assert np.array_equal(tree.edges, expected_edges)
+    assert np.array_equal(tree._edges_above_by_mst_edge, expected_above)
+    assert np.array_equal(tree._mst_edges_above_by_mst_edge, expected_mst_above)
+    assert tree.n_edges == len(sorted_edges)
+
+    from_matrix = MaxTree(DataMatrix(dense, names, names))
+    assert np.array_equal(from_matrix.edges, expected_edges)
+    assert np.array_equal(from_matrix.thresholds, tree.thresholds)
+    assert np.array_equal(from_matrix.edges_above_threshold, tree.edges_above_threshold)
+    assert np.array_equal(from_matrix.mst_edges_above_threshold, tree.mst_edges_above_threshold)
+
+
+def test_max_tree_nan_scores_each_start_a_tie_group():
+    edges = SortedUndirectedEdges(
+        n_nodes=4,
+        source=np.array([1, 2, 3, 3], dtype=np.int32),
+        target=np.array([0, 0, 0, 1], dtype=np.int32),
+        score=np.array([np.nan, np.nan, 2.0, 2.0]),
+    )
+    expected_edges, expected_above, expected_mst_above = _reference_max_tree_arrays(edges)
+    tree = MaxTree(edges)
+    assert np.array_equal(tree.edges, expected_edges, equal_nan=True)
+    assert np.array_equal(tree._edges_above_by_mst_edge, expected_above)
+    assert np.array_equal(tree._mst_edges_above_by_mst_edge, expected_mst_above)
+    assert list(expected_above) == [0, 1, 2]
+
+
+def test_max_tree_of_empty_and_edgeless_graphs():
+    for n_nodes in (0, 1, 5):
+        tree = MaxTree(SortedUndirectedEdges(n_nodes=n_nodes, source=np.zeros(0, np.int32),
+                                             target=np.zeros(0, np.int32), score=np.zeros(0)))
+        assert tree.edges.shape == (0, 4)
+        assert tree.mst_edges == []
+        assert len(tree.thresholds) == 0
+
+
 # Test iter_data order and zeros for synthetic data
 def test_iter_data_order_and_zeros_fake():
     """

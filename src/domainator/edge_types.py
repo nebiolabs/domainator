@@ -36,6 +36,19 @@ class SortedUndirectedEdges:
         if np.any(self.score[:-1] < self.score[1:]):
             raise ValueError("score array must be sorted in descending order")
 
+    @classmethod
+    def _trusted(cls, n_nodes: int, source: np.ndarray, target: np.ndarray, score: np.ndarray) -> "SortedUndirectedEdges":
+        """Build an edge table without the O(E) checks of ``__post_init__``.
+
+        Only for internal callers whose arrays meet the invariants by construction.
+        """
+        edges = object.__new__(cls)
+        object.__setattr__(edges, "n_nodes", n_nodes)
+        object.__setattr__(edges, "source", source)
+        object.__setattr__(edges, "target", target)
+        object.__setattr__(edges, "score", score)
+        return edges
+
     def __len__(self) -> int:
         return len(self.score)
 

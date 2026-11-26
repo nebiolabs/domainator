@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Domainator follows [Semantic Versioning](https://semver.org/): what stays stable is listed in
 [docs/stability.md](docs/stability.md).
 
+## Unreleased
+
+### Changed
+- `matrix_report`, and `build_ssn` when it builds a maximum spanning tree (`--mst`,
+  `--mark_mst`, `--html_out`, `--dvb_out`), are much faster on large networks: 94 s → 5 s
+  for `matrix_report` on a 10,000-node, 33.5M-edge matrix. Outputs are unchanged. The spanning
+  tree scan is compiled with numba, edges are sorted by a typed radix sort instead of a
+  structured-array sort, and a matrix stored as an upper triangle is no longer mirrored into
+  a full matrix unless a tool needs one.
+
 ## v.1.0.0-rc.3 (2026-11-04)
 
 ### Changed

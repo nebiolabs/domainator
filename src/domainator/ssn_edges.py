@@ -527,6 +527,70 @@ def mst_knn_edge_counts_by_threshold(matrix: DataMatrix, tree: 'MaxTree', max_k:
     return counts
 
 
+@nb.njit(cache=True)
+def _kruskal_scan(n_nodes: int, source: np.ndarray, target: np.ndarray, score: np.ndarray):
+    """Kruskal's scan over edges sorted by descending score (see :class:`MaxTree`).
+
+    Returns, per MST edge in scan order: its two nodes, its score, the number of edges
+    scanned since the previous MST edge (itself included), and how many edges and MST
+    edges score strictly higher (the prefix before its tie group). Every NaN score starts
+    a tie group of its own, since NaN != NaN.
+    """
+    parent = np.arange(n_nodes)
+    size = np.ones(n_nodes, dtype=np.int64)
+    capacity = max(n_nodes - 1, 0)
+    mst_source = np.empty(capacity, dtype=np.int64)
+    mst_target = np.empty(capacity, dtype=np.int64)
+    mst_score = np.empty(capacity, dtype=np.float64)
+    gap_count = np.empty(capacity, dtype=np.int64)
+    edges_above = np.empty(capacity, dtype=np.int64)
+    mst_above = np.empty(capacity, dtype=np.int64)
+
+    n_mst = 0
+    edge_count = 0
+    group_score = 0.0
+    group_edges_above = 0
+    group_mst_above = 0
+    for edge_i in range(len(score)):
+        edge_score = score[edge_i]
+        edge_count += 1
+        if edge_i == 0 or edge_score != group_score:
+            # First edge of a new tie group: everything already scanned scores higher.
+            group_score = edge_score
+            group_edges_above = edge_i
+            group_mst_above = n_mst
+
+        root_1 = source[edge_i]
+        while parent[root_1] != root_1:  # path halving
+            parent[root_1] = parent[parent[root_1]]
+            root_1 = parent[root_1]
+        root_2 = target[edge_i]
+        while parent[root_2] != root_2:
+            parent[root_2] = parent[parent[root_2]]
+            root_2 = parent[root_2]
+        if root_1 == root_2:
+            continue
+
+        if size[root_1] < size[root_2]:  # union by size
+            root_1, root_2 = root_2, root_1
+        parent[root_2] = root_1
+        size[root_1] += size[root_2]
+
+        mst_source[n_mst] = source[edge_i]
+        mst_target[n_mst] = target[edge_i]
+        mst_score[n_mst] = edge_score
+        gap_count[n_mst] = edge_count
+        edges_above[n_mst] = group_edges_above
+        mst_above[n_mst] = group_mst_above
+        n_mst += 1
+        edge_count = 0
+        if n_mst == capacity:  # spanning tree complete; later edges can't join it
+            break
+
+    return (mst_source[:n_mst], mst_target[:n_mst], mst_score[:n_mst], gap_count[:n_mst],
+            edges_above[:n_mst], mst_above[:n_mst])
+
+
 class MaxTree():
     """Maximum Spanning Tree (MST) from a DataMatrix.
 
@@ -586,100 +650,44 @@ class MaxTree():
     """
 
     def __init__(self, matrix: Union[DataMatrix, SortedUndirectedEdges], skip_zeros=True):
-        if isinstance(matrix, DataMatrix):
-            sorted_edges = matrix.sorted_undirected_edges(skip_zeros=skip_zeros, agg=max)
-        else:
-            if skip_zeros:
-                keep_mask = matrix.score != 0
-                sorted_edges = SortedUndirectedEdges(
-                    n_nodes=matrix.n_nodes,
-                    source=matrix.source[keep_mask],
-                    target=matrix.target[keep_mask],
-                    score=matrix.score[keep_mask],
+        given_table = not isinstance(matrix, DataMatrix)
+        table = matrix if given_table else matrix.sorted_undirected_edges(skip_zeros=skip_zeros, agg=max)
+        source, target, score = table.source, table.target, table.score
+        if given_table and skip_zeros:
+            zero = score == 0
+            if zero.any():
+                keep = ~zero
+                source, target, score = source[keep], target[keep], score[keep]
+                warnings.warn(
+                    "MaxTree(skip_zeros=True) removed zero-score edges from the provided SortedUndirectedEdges.",
+                    RuntimeWarning,
+                    stacklevel=2,
                 )
-            else:
-                sorted_edges = matrix
 
-        if not skip_zeros and len(sorted_edges) > 0 and np.any(sorted_edges.score == 0):
+        if not skip_zeros and np.any(score == 0):
             warnings.warn(
                 "MaxTree(skip_zeros=False) includes zero-score edges and may connect otherwise disconnected components.",
                 RuntimeWarning,
                 stacklevel=2,
             )
-        elif not isinstance(matrix, DataMatrix) and skip_zeros and len(matrix) != len(sorted_edges):
-            warnings.warn(
-                "MaxTree(skip_zeros=True) removed zero-score edges from the provided SortedUndirectedEdges.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
 
-        self.n_nodes = sorted_edges.n_nodes
+        self.n_nodes = table.n_nodes
 
-        # calculate_max_spanning_tree using union-find
-        parent = np.arange(self.n_nodes, dtype=int)  # Union-find parent array
+        # Kruskal's algorithm. Per MST edge it also records how many edges (and MST edges)
+        # score strictly higher than it. Because the scan is descending, that is simply the
+        # size of the prefix that precedes the edge's tie group, which is what a
+        # "--threshold <weight>" cut keeps.
+        mst_source, mst_target, mst_score, gap_count, edges_above, mst_above = _kruskal_scan(
+            self.n_nodes, np.ascontiguousarray(source), np.ascontiguousarray(target),
+            np.ascontiguousarray(score, dtype=np.float64))
 
-        def find(x):
-            """Find root with path compression"""
-            root = x
-
-            while parent[root] != root:
-                root = parent[root]
-
-            while parent[x] != x:
-                next_x = parent[x]
-                parent[x] = root
-                x = next_x
-
-            return root
-
-        def union(x, y):
-            """Union two sets"""
-            root_x = find(x)
-            root_y = find(y)
-            if root_x != root_y:
-                parent[root_x] = root_y
-                return True
-            return False
-
-        mst_edges = []
-        edge_count = 0
-        # Per MST edge, how many edges (and MST edges) score strictly higher than it.
-        # Because the scan is descending, that is simply the size of the prefix that
-        # precedes the edge's tie group, which is what a "--threshold <weight>" cut keeps.
-        edges_above_by_mst_edge = []
-        mst_edges_above_by_mst_edge = []
-        group_score = None
-        group_edges_above = 0
-        group_mst_above = 0
-        for edge_i in range(len(sorted_edges)):
-            node_1 = int(sorted_edges.source[edge_i])
-            node_2 = int(sorted_edges.target[edge_i])
-            score = float(sorted_edges.score[edge_i])
-            edge_count += 1
-
-            if score != group_score:
-                # First edge of a new tie group: everything already scanned scores higher.
-                group_score = score
-                group_edges_above = edge_i
-                group_mst_above = len(mst_edges)
-
-            # Only add edge if it connects different components
-            if union(node_1, node_2):
-                mst_edges.append((node_1, node_2, score, edge_count))
-                edges_above_by_mst_edge.append(group_edges_above)
-                mst_edges_above_by_mst_edge.append(group_mst_above)
-                edge_count = 0
-
-        if len(mst_edges) > 0:
-            self.edges = np.asarray(mst_edges, dtype=float)
-        else:
-            self.edges = np.zeros((0, 4), dtype=float)
+        self.edges = np.column_stack([mst_source, mst_target, mst_score, gap_count]).astype(float)
         self.mst = np.arange(len(self.edges), dtype=int)
 
-        self.n_edges = len(sorted_edges)
-        self._min_score = float(sorted_edges.score[-1]) if len(sorted_edges) > 0 else 0.0
-        self._edges_above_by_mst_edge = np.asarray(edges_above_by_mst_edge, dtype=np.int64)
-        self._mst_edges_above_by_mst_edge = np.asarray(mst_edges_above_by_mst_edge, dtype=np.int64)
+        self.n_edges = len(score)
+        self._min_score = float(score[-1]) if len(score) > 0 else 0.0
+        self._edges_above_by_mst_edge = edges_above
+        self._mst_edges_above_by_mst_edge = mst_above
 
         self._build_threshold_tables()
 

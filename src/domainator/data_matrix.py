@@ -147,11 +147,40 @@ def _estimate_optional_array_size(array: Optional[np.ndarray]) -> int:
 
 
 def _empty_sorted_undirected_edges(n_nodes: int) -> SortedUndirectedEdges:
-    return SortedUndirectedEdges(
-        n_nodes=n_nodes,
-        source=np.empty(0, dtype=np.int32),
-        target=np.empty(0, dtype=np.int32),
-        score=np.empty(0, dtype=float),
+    return SortedUndirectedEdges._trusted(
+        n_nodes,
+        np.empty(0, dtype=np.int32),
+        np.empty(0, dtype=np.int32),
+        np.empty(0, dtype=float),
+    )
+
+
+_RADIX_MIN_EDGES = 1 << 20
+"""Edge tables at least this long are sorted by the numba radix sort; shorter ones by numpy,
+so that small inputs don't pay for loading numba."""
+
+
+def _sort_edges_descending(n_nodes: int, source: np.ndarray, target: np.ndarray,
+                           score: np.ndarray) -> SortedUndirectedEdges:
+    """Sort edges given in lower-triangle row-major order by descending score.
+
+    The order is that of a stable ascending sort, reversed: ties end up in reverse
+    row-major order (source descending, then target descending), and NaN scores first.
+    Every consumer and test expects exactly this order.
+    """
+    if len(score) == 0:
+        return _empty_sorted_undirected_edges(n_nodes)
+    score = np.asarray(score, dtype=np.float64)
+    if len(score) >= _RADIX_MIN_EDGES:
+        from ._edge_sort import stable_argsort
+        order = stable_argsort(score)[::-1]
+    else:
+        order = np.argsort(score, kind="stable")[::-1]
+    return SortedUndirectedEdges._trusted(
+        n_nodes,
+        source.astype(np.int32, copy=False)[order],
+        target.astype(np.int32, copy=False)[order],
+        score[order],
     )
 
 
@@ -334,6 +363,26 @@ class DataMatrix:
         self._exactly_symmetric: Optional[bool] = None
 
     @property
+    def _data(self) -> scipy.sparse.csr_array:
+        """The full matrix. One read from upper-triangle storage is mirrored on first use."""
+        if self._csr is None:
+            self._csr = mirror_upper_triangle(self._upper)
+            self._upper = None
+        return self._csr
+
+    @_data.setter
+    def _data(self, value: scipy.sparse.csr_array):
+        self._csr = value
+        # The stored upper triangle and diagonal, while the full matrix isn't built (_csr is None).
+        self._upper: Optional[scipy.sparse.csr_array] = None
+
+    def _defer_mirror(self):
+        """Hold an upper-triangle-only matrix as is, and mirror it only if the full matrix is needed."""
+        self._upper = self._csr
+        self._csr = None
+        self._exactly_symmetric = True
+
+    @property
     def data(self) -> scipy.sparse.csr_array:
         return self._data
 
@@ -349,7 +398,7 @@ class DataMatrix:
     @property
     def shape(self) -> Tuple[int, int]:
         """Return shape of the matrix as (rows, columns)."""
-        return self._data.shape
+        return (self._csr if self._csr is not None else self._upper).shape
 
     @property
     def nnz(self) -> int:
@@ -469,13 +518,14 @@ class DataMatrix:
             raise ValueError(f"Unrecognized file type: {file_type}")
 
         if lower_bound is not None:
-            values = matrix._data.data
+            # A matrix still held as its upper triangle is cut there, before mirroring.
+            stored = matrix._csr if matrix._csr is not None else matrix._upper
             # NaNs are passed through unchanged (NaN <= lower_bound is False).
-            dropped = values <= lower_bound
+            dropped = stored.data <= lower_bound
             if np.any(dropped):
                 # A symmetric matrix stays symmetric: equal values are dropped together.
-                values[dropped] = 0
-                matrix._data.eliminate_zeros()
+                stored.data[dropped] = 0
+                stored.eliminate_zeros()
         return matrix
 
     @classmethod
@@ -497,7 +547,7 @@ class DataMatrix:
                 col_lengths = row_lengths
             data_type = f.attrs.get(cls._DATA_TYPE_ATTR, "")
 
-            exactly_symmetric = None
+            upper_triangle = array_type == cls._SPARSE_CSR_UPPER_TRIANGLE
             if array_type in (cls._SPARSE_CSR, cls._SPARSE_CSR_UPPER_TRIANGLE):
                 data = scipy.sparse.csr_array(
                     (f[cls._SPARSE_VALUES_DATASET][:],
@@ -505,16 +555,14 @@ class DataMatrix:
                      f[cls._SPARSE_CSR_INDPTR_DATASET][:]),
                     (len(row_names), len(col_names))
                 )
-                if array_type == cls._SPARSE_CSR_UPPER_TRIANGLE:
-                    data = mirror_upper_triangle(data)
-                    exactly_symmetric = True
             elif array_type == cls._DENSE:
                 data = f[cls._DENSE_DATASET][:]
             else:
                 raise ValueError(f"Unrecognized matrix ARRAY_TYPE '{array_type}'.")
 
         matrix = cls(data, row_names, col_names, row_lengths, col_lengths, data_type, copy_data=False)
-        matrix._exactly_symmetric = exactly_symmetric
+        if upper_triangle:
+            matrix._defer_mirror()
         return matrix
 
     @classmethod
@@ -708,46 +756,32 @@ class DataMatrix:
                 return _empty_sorted_undirected_edges(len(self))
             edge_array = np.asarray(triangular, dtype=float)
             order = np.argsort(-edge_array[:, 2], kind="stable")
-            return SortedUndirectedEdges(
-                n_nodes=len(self),
-                source=edge_array[order, 0].astype(np.int32, copy=False),
-                target=edge_array[order, 1].astype(np.int32, copy=False),
-                score=edge_array[order, 2].astype(float, copy=False),
+            return SortedUndirectedEdges._trusted(
+                len(self),
+                edge_array[order, 0].astype(np.int32, copy=False),
+                edge_array[order, 1].astype(np.int32, copy=False),
+                edge_array[order, 2].astype(float, copy=False),
             )
+
+        if skip_zeros and self._upper is not None:
+            # Stored as an upper triangle (so exactly symmetric, and agg changes nothing).
+            # Its strict upper part in column-major order is the lower triangle in
+            # row-major order: column j, row i is the lower-triangle edge (j, i).
+            upper = scipy.sparse.triu(self._upper, k=1, format="csc")
+            upper.sort_indices()
+            source = np.repeat(np.arange(upper.shape[1], dtype=np.int32), np.diff(upper.indptr))
+            return _sort_edges_descending(len(self), source, upper.indices, upper.data)
 
         working = self._data if agg is None else self._max_symmetrized()
         if skip_zeros:
             lower = scipy.sparse.tril(working, k=-1, format="csr")
             lower.sort_indices()
             coo = lower.tocoo()  # row-major, column-sorted
-            source, target, score = coo.row, coo.col, coo.data
-        else:
-            # Every pair, zeros included: materialize the lower triangle.
-            n = self.shape[0]
-            source, target = np.tril_indices(n, k=-1)
-            score = working.toarray()[source, target]
+            return _sort_edges_descending(len(self), coo.row, coo.col, coo.data)
 
-        if len(score) == 0:
-            return _empty_sorted_undirected_edges(len(self))
-
-        # Pack source/target/score into a single structured array so sorting is
-        # in-place, then sort stable ascending and reverse, so ties keep row-major order
-        # reversed (the order every consumer and test expects).
-        dtype = np.dtype([('score', np.float64), ('source', np.int32), ('target', np.int32)])
-        edges = np.empty(len(score), dtype=dtype)
-        edges['score'] = score
-        edges['source'] = source
-        edges['target'] = target
-        del source, target, score  # free before sort
-
-        edges.sort(order='score', kind='stable')
-        edges = edges[::-1]  # descending view; base array kept alive via field views below
-        return SortedUndirectedEdges(
-            n_nodes=len(self),
-            source=edges['source'],
-            target=edges['target'],
-            score=edges['score'],
-        )
+        # Every pair, zeros included: materialize the lower triangle.
+        source, target = np.tril_indices(self.shape[0], k=-1)
+        return _sort_edges_descending(len(self), source, target, working.toarray()[source, target])
 
     def itervalues(self) -> Iterator[float]:
         """Yield all values row by row, zeros included."""
