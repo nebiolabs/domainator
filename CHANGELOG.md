@@ -4,7 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Domainator follows [Semantic Versioning](https://semver.org/): what stays stable is listed in
 [docs/stability.md](docs/stability.md).
 
-## v.1.0.0-rc.4 (2026-12-17)
+## v1.0.0-rc.4 (2026-12-17)
 
 ### Changed
 - `matrix_report`, and `build_ssn` when it builds a maximum spanning tree (`--mst`,
@@ -14,7 +14,7 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   structured-array sort, and a matrix stored as an upper triangle is no longer mirrored into
   a full matrix unless a tool needs one.
 
-## v.1.0.0-rc.3 (2026-11-04)
+## v1.0.0-rc.3 (2026-11-04)
 
 ### Changed
 - `domainate --foldseek` with several databases predicts the queries' 3Di sequences once per
@@ -30,7 +30,7 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   example an incremental update whose selection is all in `--exclude_accessions_file`. It used
   to fail after retrying `datasets` with an empty accession list.
 
-## v.1.0.0-rc.1 (2026-11-02)
+## v1.0.0-rc.1 (2026-11-02)
 
 The 1.0rc1 release: one `domainator` command, consistent options, a documented Python API and
 documented, versioned file formats. Many options were renamed; [MIGRATION.md](MIGRATION.md)
