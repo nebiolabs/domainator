@@ -4,7 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Domainator follows [Semantic Versioning](https://semver.org/): what stays stable is listed in
 [docs/stability.md](docs/stability.md).
 
-## Unreleased
+## v.1.0.0-rc.4 (2026-12-17)
 
 ### Changed
 - `matrix_report`, and `build_ssn` when it builds a maximum spanning tree (`--mst`,
