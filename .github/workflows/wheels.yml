@@ -71,4 +71,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # skip-existing: re-pushing a tag for a version already on PyPI (for example after
+      # correcting a tag name) then leaves the publish job green instead of failing on
+      # "File already exists". Files already uploaded are never overwritten either way.
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
