@@ -319,6 +319,12 @@ def nhmmer_hits_to_search_results(hits, references, evalue, db_name, min_evalue,
         else:
             query_description = reference.description
         for hit in top_hits:
+            # nhmmer searches a long target in overlapping windows, so a hit that crosses a
+            # window boundary is also found cut short in the earlier window; TopHits keeps
+            # that copy marked as a duplicate (nhmmer never reports it). Skip it, or the
+            # locus is annotated twice, once truncated at the boundary.
+            if hit.duplicate:
+                continue
             hit_name = hit.name.split(",")
             contig_index = int(hit_name[0])
             contig_length = int(hit_name[2]) if len(hit_name) > 2 else None

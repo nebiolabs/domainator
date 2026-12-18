@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Domainator follows [Semantic Versioning](https://semver.org/): what stays stable is listed in
 [docs/stability.md](docs/stability.md).
 
+## Unreleased
+
+### Fixed
+- `domainate` and `domain_search` no longer annotate a nucleotide (nhmmer) hit twice on a
+  target longer than one nhmmer window (262,144 residues). nhmmer searches such a target in
+  overlapping windows, so a hit across a window boundary is also found cut short at the
+  boundary; pyhmmer keeps that copy, flagged as a duplicate that nhmmer never reports, and it
+  was annotated as a second, truncated hit. Duplicates are now skipped, as they already were
+  for Infernal hits.
+
 ## v1.0.0-rc.4 (2026-12-17)
 
 ### Changed

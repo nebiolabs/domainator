@@ -336,6 +336,36 @@ def test_domainator_nucleotide_hmm_query_uses_nhmmer(shared_datadir):
         assert domainator_features[0].qualifiers["program"] == ["nhmmer"]
 
 
+def test_domainator_nhmmer_skips_duplicate_hits(shared_datadir):
+    # nhmmer reads a long target in 262,144-residue windows that overlap by the model's
+    # window length. A hit across the first boundary is found whole in the second window
+    # and cut at the boundary in the first, and TopHits keeps the cut copy marked as a
+    # duplicate. Two copies of the plasmid make the target long enough, and the query is
+    # the 300 bp that cross the boundary.
+    record = next(SeqIO.parse(shared_datadir / "pANT_R100.fa", "fasta"))
+    target = record.seq.upper() * 2
+    window = 262144
+
+    with tempfile.TemporaryDirectory() as output_dir:
+        target_fasta = output_dir + "/target.fa"
+        query_fasta = output_dir + "/query.fa"
+        SeqIO.write([SeqRecord(target, id="target", description="")], target_fasta, "fasta")
+        SeqIO.write([SeqRecord(target[window - 144:window + 156], id="query", description="")], query_fasta, "fasta")
+        out = output_dir + "/out.gb"
+        main([
+            "--input", target_fasta,
+            "--alphabet", "nucleotide",
+            "-r", query_fasta,
+            "--genbank_out", out,
+        ])
+
+        domainator_features = [x for x in next(SeqIO.parse(out, "genbank")).features if x.type == DOMAIN_FEATURE_NAME]
+        locations = {(int(x.location.start), int(x.location.end)) for x in domainator_features}
+        assert (window - 144, window + 156) in locations
+        assert (window - 144, window) not in locations
+        assert len(domainator_features) == len(locations)
+
+
 def test_domainator_infernal_cm_query(shared_datadir):
     nucleotide_input = shared_datadir / "pANT_R100.fa"
     cm_reference = shared_datadir / "RF00042.cm"
