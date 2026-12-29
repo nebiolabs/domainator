@@ -848,6 +848,19 @@ that its saved root regenerates the current arrays before accepting this
 optional restoration state; malformed state is skipped and reported. Sessions
 without this field treat their stored tree as the original.
 
+Tree sessions can persist how the tree is laid out. All three fields are optional, and
+without them the tree opens rectangular:
+
+- `view.tree_shape`: `"rectangular"` (the default), `"circular"` or `"unrooted"`.
+- `view.tree_daylight`: Boolean, default `false`; whether an unrooted tree uses the
+  equal-daylight layout rather than the equal-angle one. It has no effect on a tree with
+  more visible tips than the viewer's limit for it.
+- `view.tree_camera`: `null`, or `{"center_x": float, "center_y": float, "zoom": float}`, the
+  view of a circular or unrooted tree: the point at the canvas's center and the pixels per
+  unit, in units of half the longer side of the tree. `null` fits the tree to the canvas.
+
+`tree_scroll` holds the rectangular layout's row height and scroll whichever layout is shown.
+
 Tree sessions persist the cut slider position as `view.tree_cut`, defaulting to
 `"0"` (the left endpoint) when absent. Both endpoints hide the marker; only
 interior positions draw it, including in image exports. The right endpoint

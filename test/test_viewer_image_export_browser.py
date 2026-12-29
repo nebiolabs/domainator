@@ -327,3 +327,57 @@ def test_cut_line_hidden_only_at_endpoints_in_canvas_png_and_svg(open_image_page
     assert (min(_pixels(page, png, "image/png", [point])[0]) < 245) is visible
     assert page.evaluate("state.bundle.nodes.map((_, i) => treeClusterNumbers().numberFor(i))") == assignments
     assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape,daylight", [("circular", False), ("unrooted", False), ("unrooted", True)])
+def test_entire_radial_tree_exports_without_changing_view(open_image_page, shape, daylight):
+    page = open_image_page("tree")
+    page.select_option("#tree-shape", shape)
+    if daylight:
+        page.check("#tree-daylight")
+    page.evaluate("""() => {
+        state.tree.camera = {x: 50, y: 50, zoom: 420};
+        state.selectedNodeIndices = new Set([0]);
+        updateMetadataTable(); repaintNow();
+    }""")
+    before = page.evaluate(_SNAPSHOT)
+    camera = page.evaluate("state.tree.camera")
+    viewport_svg, name = _download(page, "#export-svg")
+    assert name.endswith("_view.svg") and b">leaf_000</text>" not in viewport_svg
+    page.select_option("#export-extent", "entire")
+    description = page.evaluate("""() => {
+        const size = treeExportSize();
+        const g = treeRadialGeometry(size.width, size.height, size.options);
+        return {width: size.width, height: size.height, nodes: state.bundle.nodes,
+            points: state.tree.layout.rowNode.map(node => [g.sx(node), g.sy(node)])};
+    }""")
+    svg, name = _download(page, "#export-svg")
+    assert name.endswith("_entire.svg")
+    root = ET.fromstring(svg)
+    assert (int(root.attrib["width"]), int(root.attrib["height"])) == (description["width"], description["height"])
+    assert set(description["nodes"]) <= {element.text for element in root.iter("{http://www.w3.org/2000/svg}text")}
+    # getBoundingClientRect, as getBBox leaves out an element's own rotation.
+    clipped = page.evaluate("""svg => {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden';
+        host.innerHTML = svg; document.body.appendChild(host);
+        try {
+            const outer = host.querySelector('svg').getBoundingClientRect();
+            return Array.from(host.querySelectorAll('text')).filter(text => {
+                const b = text.getBoundingClientRect();
+                return b.left < outer.left - 2 || b.top < outer.top - 2 || b.right > outer.right + 2 || b.bottom > outer.bottom + 2;
+            }).map(text => text.textContent);
+        } finally { host.remove(); }
+    }""", svg.decode())
+    assert clipped == []
+    svg_pixels = _pixels(page, svg, "image/svg+xml", description["points"])
+    assert all(min(pixel) < 245 for pixel in svg_pixels), svg_pixels
+    page.select_option("#export-png-scale", "1")
+    png, _ = _download(page, "#export-png")
+    assert struct.unpack(">II", png[16:24]) == (description["width"], description["height"])
+    png_pixels = _pixels(page, png, "image/png", description["points"])
+    assert all(max(abs(a - b) for a, b in zip(left, right)) < 60
+               for left, right in zip(svg_pixels, png_pixels)), (svg_pixels, png_pixels)
+    assert page.evaluate(_SNAPSHOT) == before
+    assert page.evaluate("state.tree.camera") == camera
+    assert page.pageerrors == [] and page.requests == []

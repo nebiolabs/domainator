@@ -592,3 +592,273 @@ def test_reroot_remaps_valid_child_orders_and_reports_orders_that_no_longer_appl
     assert page.evaluate("state.tree.childOrder.size") == 0
     assert "Cleared 1 manual child order" in page.text_content("#bundle-status")
     assert page.pageerrors == []
+
+
+# ---- Circular and unrooted layouts ----
+
+SHAPES = ["circular", "unrooted"]
+
+
+def _radial_point(page, node, outward=0):
+    """Where a node of a circular or unrooted tree is on the page, or a point `outward` from it."""
+    return page.evaluate("""([node, outward]) => {
+        const rect = document.getElementById('tree-canvas').getBoundingClientRect();
+        const g = treeRadialGeometry(rect.width, rect.height);
+        const angle = state.tree.layout.radial.angle[node];
+        return {x: rect.left + g.sx(node) + outward * Math.cos(angle), y: rect.top + g.sy(node) + outward * Math.sin(angle)};
+    }""", [node, outward])
+
+
+def _radial_leaf(page, name):
+    return page.evaluate("name => state.tree.view.leaf_nodes[state.bundle.nodes.indexOf(name)]", name)
+
+
+def _set_cut(page, position):
+    page.evaluate("""position => { const cut = document.getElementById('tree-cut');
+        cut.value = position; cut.dispatchEvent(new Event('input')); }""", position)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_clicks_toggle_leaves_labels_and_clades(page, shape):
+    page.select_option("#tree-shape", shape)
+    page.locator("#tree-canvas").scroll_into_view_if_needed()
+    leaf = _radial_leaf(page, "C")
+    page.mouse.click(*_radial_point(page, leaf).values())
+    assert _selected(page) == ["C"]
+    page.mouse.click(*_radial_point(page, leaf, 12).values())
+    assert _selected(page) == []
+    # The branch above the clade of C and D, and then the clade's node.
+    clade = page.evaluate("node => state.tree.view.parent[node]", leaf)
+    page.mouse.click(*_radial_point(page, clade, -12).values())
+    assert _selected(page) == ["C", "D"]
+    page.mouse.click(*_radial_point(page, clade).values())
+    assert _selected(page) == []
+    assert page.pageerrors == []
+
+
+def test_clicking_a_circular_arc_toggles_its_clade(page):
+    page.select_option("#tree-shape", "circular")
+    page.locator("#tree-canvas").scroll_into_view_if_needed()
+    clade = page.evaluate("state.tree.view.label.indexOf('clade_x')")
+    point = page.evaluate("""node => {
+        const rect = document.getElementById('tree-canvas').getBoundingClientRect();
+        const g = treeRadialGeometry(rect.width, rect.height);
+        const {angle} = state.tree.layout.radial;
+        const at = angle[node] + 0.6 * (angle[state.tree.children[node][0]] - angle[node]);
+        return [rect.left + g.origin.x + g.radiusOf(node) * Math.cos(at), rect.top + g.origin.y + g.radiusOf(node) * Math.sin(at)];
+    }""", clade)
+    page.mouse.click(*point)
+    assert _selected(page) == ["C", "D", "E", "F"]
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_collapse_and_expand(page, shape):
+    page.select_option("#tree-shape", shape)
+    page.locator("#tree-canvas").scroll_into_view_if_needed()
+    clade = page.evaluate("state.tree.view.label.indexOf('clade_x')")
+    camera = page.evaluate("state.tree.camera")
+    page.mouse.dblclick(*_radial_point(page, clade).values())
+    assert page.evaluate("Array.from(state.tree.collapsed)") == [clade]
+    assert page.evaluate("state.tree.layout.rowNode.length") == 4
+    assert page.evaluate("state.tree.camera") == camera
+    page.mouse.click(*_radial_point(page, clade, 10).values())
+    assert _selected(page) == ["C", "D", "E", "F"]
+    page.click("#tree-expand-all")
+    assert page.evaluate("state.tree.layout.rowNode.length") == 7
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_box_selects_and_alt_deselects(page, shape):
+    page.select_option("#tree-shape", shape)
+    page.locator("#tree-canvas").scroll_into_view_if_needed()
+
+    def drag(point, size):
+        page.mouse.move(point["x"] - size, point["y"] - size)
+        page.mouse.down()
+        page.mouse.move(point["x"] + size, point["y"] + size, steps=3)
+        page.mouse.up()
+
+    page.keyboard.down("Shift")
+    drag(_radial_point(page, _radial_leaf(page, "E")), 15)
+    assert _selected(page) == ["E"]
+    box = page.locator("#tree-canvas").bounding_box()
+    middle = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+    drag(middle, min(box["width"], box["height"]) / 2 - 3)
+    assert _selected(page) == list("ABCDEFG")
+    page.keyboard.down("Alt")
+    drag(_radial_point(page, _radial_leaf(page, "E")), 15)
+    page.keyboard.up("Alt")
+    page.keyboard.up("Shift")
+    assert _selected(page) == list("ABCDFG")
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_zoom_pan_focus_and_reset(page, shape):
+    page.select_option("#tree-shape", shape)
+    page.locator("#tree-canvas").scroll_into_view_if_needed()
+    fitted = page.evaluate("state.tree.camera")
+    leaf = _radial_leaf(page, "G")
+    before = _radial_point(page, leaf)
+    page.mouse.move(before["x"], before["y"])
+    page.mouse.wheel(0, -400)
+    page.wait_for_function("zoom => state.tree.camera.zoom > zoom * 1.5", arg=fitted["zoom"])
+    # A wheel event's place is in whole pixels, and the zoom magnifies what that rounds off.
+    zoomed = _radial_point(page, leaf)
+    assert zoomed == pytest.approx(before, abs=1)
+    page.mouse.down()
+    page.mouse.move(before["x"] + 60, before["y"] + 25, steps=3)
+    page.mouse.up()
+    moved = _radial_point(page, leaf)
+    assert (moved["x"] - zoomed["x"], moved["y"] - zoomed["y"]) == pytest.approx((60, 25), abs=0.01)
+    assert _selected(page) == []
+    _select_names(page, ["E"])
+    page.evaluate("updateMetadataTable()")
+    page.click("#focus-selection")
+    box = page.evaluate("""() => { const r = document.getElementById('tree-canvas').getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2]; }""")
+    assert list(_radial_point(page, _radial_leaf(page, "E")).values()) == pytest.approx(box, abs=0.01)
+    page.click("#reset-view")
+    assert page.evaluate("state.tree.camera") == fitted
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_everything_fits_the_canvas_at_first(page, shape):
+    page.select_option("#tree-shape", shape)
+    canvas = page.evaluate("""() => {
+        const rect = document.getElementById('tree-canvas').getBoundingClientRect();
+        const g = treeRadialGeometry(rect.width, rect.height);
+        const extent = treeRadialExtent(g.zoom, g);
+        return [extent.halfWidth <= rect.width / 2, extent.halfHeight <= rect.height / 2,
+            Math.max(extent.halfWidth / rect.width, extent.halfHeight / rect.height)];
+    }""")
+    assert canvas[:2] == [True, True] and canvas[2] > 0.4
+
+
+def test_alignment_is_shown_only_beside_a_rectangular_tree(msa_page):
+    page = msa_page
+    controls = ["#msa-pane", "#msa-scheme", "#msa-column-width", "#tree-row-height"]
+    assert all(page.is_visible(each) for each in controls)
+    assert not page.is_visible("#tree-daylight")
+    narrow = page.locator("#tree-canvas").bounding_box()["width"]
+    for shape in SHAPES:
+        page.select_option("#tree-shape", shape)
+        assert not any(page.is_visible(each) for each in controls)
+        assert page.is_visible("#export-fasta") and page.is_visible("#export-fasta-gaps")
+        assert page.is_visible("#tree-daylight") is (shape == "unrooted")
+        assert page.locator("#tree-canvas").bounding_box()["width"] > narrow * 1.2
+    with page.expect_download() as download:
+        page.click("#export-fasta")
+    assert open(download.value.path()).read().count(">") == 20
+    page.select_option("#tree-shape", "rectangular")
+    assert all(page.is_visible(each) for each in controls)
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_cut_makes_the_same_clusters_and_is_drawn(page, shape):
+    clusters = "state.bundle.nodes.map((_, i) => treeClusterNumbers().numberFor(i))"
+    _set_cut(page, 400)
+    expected = page.evaluate(clusters)
+    assert len(set(expected)) > 1
+    page.select_option("#tree-shape", shape)
+    assert page.evaluate(clusters) == expected
+    marker = "stroke=\"#c8553d\""
+    assert marker in page.evaluate("buildTreeViewSVG()")
+    for end in (0, 1000):
+        _set_cut(page, end)
+        assert marker not in page.evaluate("buildTreeViewSVG()")
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_radial_tree_rerooted_keeps_shape_selection_and_clades(page, shape):
+    page.select_option("#tree-shape", shape)
+    _select_names(page, ["C", "D"])
+    page.evaluate("updateMetadataTable()")
+    page.click("#tree-root-selection")
+    assert page.input_value("#tree-shape") == shape
+    assert _selected(page) == ["C", "D"]
+    assert page.evaluate("state.tree.layout.radial.shape") == shape
+    assert page.evaluate("state.tree.camera !== null")
+    page.click("#tree-root-original")
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape,daylight", [("circular", False), ("unrooted", True)])
+def test_radial_session_round_trip_and_old_sessions_open_rectangular(page, shape, daylight):
+    page.select_option("#tree-shape", shape)
+    if daylight:
+        page.check("#tree-daylight")
+    page.evaluate("state.tree.camera = {x: 0.25, y: -0.5, zoom: 500}; renderTreeView()")
+    with page.expect_download() as download:
+        page.click("#save-session")
+    bundle = json.loads(gzip.open(download.value.path()).read())
+    view = bundle["app_state"]["view"]
+    assert (view["tree_shape"], view["tree_daylight"]) == (shape, daylight)
+    assert view["tree_camera"] == {"center_x": 0.25, "center_y": -0.5, "zoom": 500}
+    page.evaluate("bundle => installBundle(bundle)", bundle)
+    assert page.input_value("#tree-shape") == shape and page.is_checked("#tree-daylight") is daylight
+    assert page.evaluate("state.tree.camera") == {"x": 0.25, "y": -0.5, "zoom": 500}
+    assert "skipped" not in page.text_content("#bundle-status")
+    for key in ("tree_shape", "tree_daylight", "tree_camera"):
+        del view[key]
+    page.evaluate("bundle => installBundle(bundle)", bundle)
+    assert page.input_value("#tree-shape") == "rectangular" and not page.is_checked("#tree-daylight")
+    assert page.evaluate("state.tree.camera") is None
+    assert "skipped" not in page.text_content("#bundle-status")
+    view["tree_camera"] = {"center_x": 0, "center_y": None, "zoom": 5}
+    view["tree_shape"] = "spiral"
+    page.evaluate("bundle => installBundle(bundle)", bundle)
+    status = page.text_content("#bundle-status")
+    assert "view.tree_camera (malformed tree camera)" in status and "view.tree_shape" in status
+    assert page.pageerrors == []
+
+
+def test_daylight_control_explains_its_limit(page):
+    page.select_option("#tree-shape", "unrooted")
+    assert page.is_enabled("#tree-daylight")
+    page.evaluate("""() => {
+        const count = TREE_DAYLIGHT_MAX_TIPS + 1;
+        const bundle = JSON.parse(JSON.stringify(state.bundle));
+        bundle.nodes = Array.from({length: count}, (_, i) => 'n' + i);
+        bundle.metadata.rows = bundle.nodes.map(() => bundle.metadata.columns.map(() => null));
+        bundle.views.tree = {parent: [-1, ...Array(count).fill(0)], length: [0, ...Array(count).fill(1)],
+            label: Array(count + 1).fill(null), support: Array(count + 1).fill(null),
+            leaf_nodes: Array.from({length: count}, (_, i) => i + 1), msa: null};
+        installBundle(bundle);
+    }""")
+    page.select_option("#tree-shape", "unrooted")
+    assert page.is_disabled("#tree-daylight")
+    assert "1,000" in page.get_attribute("#tree-daylight-control", "title")
+    assert page.pageerrors == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_color_bars_surround_a_radial_tree(page, shape):
+    page.select_option("#tree-shape", shape)
+    # Looking just inside the outer edge of the bar in every direction.
+    seen = """() => {
+        const canvas = document.getElementById('tree-canvas');
+        const rect = canvas.getBoundingClientRect(), ratio = canvas.width / rect.width;
+        const g = treeRadialGeometry(rect.width, rect.height);
+        const ends = treeRadialEnds(g.zoom, g), radiusAt = ends && treeOutline(ends);
+        const context = canvas.getContext('2d');
+        const colors = [];
+        for (let i = 0; i < 72; i++) {
+            const at = i * Math.PI / 36 + 0.01;
+            const radius = (radiusAt ? radiusAt(at) + TREE_RADIAL_BAR_GAP : g.ringStart) + TREE_COLOR_STRIP / 2;
+            colors.push(Array.from(context.getImageData(Math.round((g.origin.x + radius * Math.cos(at)) * ratio),
+                Math.round((g.origin.y + radius * Math.sin(at)) * ratio), 1, 1).data).slice(0, 3).join());
+        }
+        return colors;
+    }"""
+    colors = page.evaluate(seen)
+    assert "255,255,255" not in colors and len(set(colors)) >= 3
+    page.uncheck("#tree-show-color-bars")
+    assert page.evaluate("treeRadialGeometry(800, 600).stripWidth") == 0
+    drawn = page.evaluate("buildTreeViewSVG()")
+    page.check("#tree-show-color-bars")
+    assert page.evaluate("buildTreeViewSVG()").count("<path") > drawn.count("<path")
+    assert page.pageerrors == []

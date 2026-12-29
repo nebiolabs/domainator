@@ -1158,6 +1158,10 @@ body:not([data-active-view="projection"]) [data-view="projection"] {
     cursor: grabbing;
 }
 .tree-msa-control[hidden],
+.tree-msa-display[hidden],
+.tree-rectangular-only[hidden],
+.tree-radial-only[hidden],
+.tree-unrooted-only[hidden],
 .msa-pane[hidden] {
     display: none !important;
 }

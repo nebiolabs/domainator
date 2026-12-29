@@ -49,7 +49,8 @@
                 document.getElementById(id).disabled = false;
             });
             document.querySelectorAll('.tree-msa-control').forEach(element => { element.hidden = !tree.msa; });
-            document.getElementById('msa-pane').hidden = !tree.msa;
+            document.getElementById('tree-shape').value = 'rectangular';
+            document.getElementById('tree-daylight').checked = false;
             document.getElementById('tree-show-support').disabled = !tree.hasSupport;
             document.getElementById('tree-cut').value = String(TREE_CUT_DEFAULT);
             document.getElementById('metadata-add-cluster-column').title =
@@ -57,15 +58,14 @@
         },
         afterSessionApplied: () => {},
         afterInstalled: () => {
-            // A small tree gets a stage just tall enough for its rows at the default height.
-            const rows = state.tree.leafCount[0];
-            const wanted = rows * TREE_ROW_HEIGHT_DEFAULT + (state.tree.msa ? MSA_HEADER : TREE_HEADER_PLAIN) + TREE_PADDING_BOTTOM + 2;
-            document.querySelector('.tree-stage').style.height = wanted < window.innerHeight * 0.78 ? Math.max(320, wanted) + 'px' : '';
+            updateTreeShapeControls();
             treeComputeLayout();
             updateTreeCutLabel();
             renderTreeView();
         },
         sessionFields: shared => [
+            domValueField('view', 'tree_shape', 'tree-shape'),
+            domCheckboxField('view', 'tree_daylight', 'tree-daylight'),
             domValueField('view', 'tree_layout', 'tree-layout'),
             domCheckboxField('view', 'tree_ladderize', 'tree-ladderize'),
             domCheckboxField('view', 'tree_show_labels', 'tree-show-labels'),
@@ -121,6 +121,30 @@
                     state.tree.rowHeight = Number(value.row_height);
                     state.tree.scrollY = Number(value.scroll_y);
                     state.tree.msaScrollX = Number(value.msa_scroll_x);
+                },
+            },
+            {
+                // The view of a circular or unrooted tree; null until one has been drawn.
+                section: 'view',
+                key: 'tree_camera',
+                get: () => state.tree.camera === null ? null : {
+                    center_x: state.tree.camera.x,
+                    center_y: state.tree.camera.y,
+                    zoom: state.tree.camera.zoom,
+                },
+                set: value => {
+                    if (value === null || value === undefined) {
+                        state.tree.camera = null;
+                        return;
+                    }
+                    if (!Number.isFinite(value.center_x) || !Number.isFinite(value.center_y) ||
+                            !Number.isFinite(value.zoom) || !(value.zoom > 0)) {
+                        throw new Error('malformed tree camera');
+                    }
+                    state.tree.camera = {
+                        x: value.center_x, y: value.center_y,
+                        zoom: Math.max(TREE_RADIAL_ZOOM_MIN, Math.min(TREE_RADIAL_ZOOM_MAX, value.zoom)),
+                    };
                 },
             },
             shared.filter,

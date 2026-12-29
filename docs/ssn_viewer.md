@@ -18,6 +18,7 @@ scriptable, read-only companion see `domainator ssn_navigator` in the
 - [Selecting nodes](#selecting-nodes)
 - [Selection presets](#selection-presets)
 - [View Settings](#view-settings)
+- [Tree layouts](#tree-layouts)
 - [Rooting trees](#rooting-trees)
 - [Colors](#colors)
 - [The Node Metadata table](#the-node-metadata-table)
@@ -265,8 +266,8 @@ Mappings and visibility travel with the section; labels are not reordered.
 
 Each tree node section also has **Show node**, which hides just that section's
 tip glyphs without removing its mapping. Hidden glyphs do not occupy marker slots.
-**Show color bars** independently controls the color strips at the right, one per
-node section with a color mapping, whether labels or glyphs are visible or not. **Color tree**
+**Show color bars** independently controls the color strips at the right (around the
+tree in the circular and unrooted [layouts](#tree-layouts)), one per node section with a color mapping, whether labels or glyphs are visible or not. **Color tree**
 independently enables mapped branch and collapsed-wedge colors. All three are on
 by default and are stored in saved sessions.
 
@@ -570,6 +571,44 @@ menu), and **TSV** — the numbers behind the picture, including the frequency t
 colors, the histogram's bin edges, the box plot's five-number summary and the ECDF's
 points.
 
+## Tree layouts
+
+**Tree layout** chooses how a tree is drawn:
+
+| Layout | What it draws |
+| --- | --- |
+| **Rectangular** (default) | One row per leaf, with the alignment, if there is one, beside it. |
+| **Circular** | The same tree around its root: one equal slot per leaf, clockwise from the top, and the distance from the center in place of the distance from the left. |
+| **Unrooted** | Branches as straight lines with no direction from root to leaf, for a tree whose root means little. |
+
+**Branch lengths** applies to all three. In an unrooted cladogram every branch has the same
+length, counting the two halves of the branch the root is on as one.
+
+An unrooted tree gives each clade an angle in proportion to its number of leaves (the
+**equal-angle** layout), so its branches never cross, but tips can bunch together. **Spread
+clades evenly (equal daylight)** turns the clades around each internal node until the gaps
+between them are equal. It is slower, so it is available up to 1,000 visible tips; collapsing
+clades can bring a larger tree under that.
+
+In the circular and unrooted layouts:
+
+- Wheel zooms about the pointer and dragging pans. **Reset view** fits the tree to the
+  canvas again. Clicking, double-clicking to collapse, and Shift-dragging a box work as in the
+  rectangular layout, except that a box selects the leaves whose tips are inside it. A
+  collapsed clade takes the place of one leaf.
+- Labels, tip glyphs and support values appear when the tips are far enough apart to read
+  them, so zoom in on a large tree to see them. Labels too long for the canvas are shortened,
+  except in **Entire content** exports.
+- The alignment is hidden, since its rows can only line up with a rectangular tree's.
+  **Export FASTA** still works.
+- Color bars become rings around a circular tree. Around an unrooted tree they follow its
+  outline, with a faint line from each leaf to its place on the bars.
+- **Cut tree at** draws a dashed circle on a circular tree. On an unrooted tree it draws a
+  tick across each branch it cuts, and marks the root it is measured from with a small circle.
+  The clusters are the same in every layout.
+
+The layout and the zoom are saved in sessions.
+
 ## Rooting trees
 
 Tree mode has three rooting buttons below the tree:
@@ -596,15 +635,16 @@ they cannot become extra leaves; root-only annotations remain recoverable in the
 original-root snapshot rather than being reassigned.
 
 The root-relative **Cut tree at** slider resets to its left endpoint (0, with the
-cut line hidden), and vertical scroll returns to the top. Row height, alignment column width, and other display settings
+cut line hidden), and vertical scroll returns to the top; a circular or unrooted tree is
+fitted to the canvas again. The tree layout, row height, alignment column width, and other display settings
 are kept. Previously filled metadata columns are not rewritten; fill cluster
 numbers again if you want a column for a new cut.
 
 Newick export and **Save session…** use the current rooted tree. Sessions also
 retain the original root, so **Restore original root** still works after reopening.
 
-**Swap children** exchanges the top and bottom **child subtrees** of the selected
-internal clade, leaving any middle children and the order inside each subtree
+**Swap children** exchanges the top and bottom **child subtrees** (the first and last
+around a circular or unrooted tree) of the selected internal clade, leaving any middle children and the order inside each subtree
 unchanged. Select exactly one complete internal clade; selecting the entire tree
 swaps its root's children. Empty, partial, nonmonophyletic, and single-leaf
 selections cannot be used. The same action again swaps the subtrees back.
@@ -647,7 +687,8 @@ download directory it is configured to use — a page has no other way to write 
 - **Entire content** exports the complete current scene, including off-screen
   content, at the current zoom/detail level. The image grows instead of shrinking
   the scene to fit the viewport. In tree mode this includes every displayed row
-  and every alignment column, even after scrolling horizontally or vertically.
+  and every alignment column, even after scrolling horizontally or vertically; for a
+  circular or unrooted tree it is the whole tree with its labels and color bars.
   In projection mode it uses the currently chosen axis pair.
 
 Entire-content export keeps collapsed clades collapsed and respects network

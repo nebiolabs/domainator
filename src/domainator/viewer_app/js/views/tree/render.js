@@ -2,7 +2,8 @@
     //
     // drawTree and drawMsa draw onto any canvas-like context (see createSvgContext), so the
     // screen, the PNG export and the SVG export are one drawing. Both take a geometry from
-    // treeGeometry, which places the rows: the alignment's rows are the tree's rows.
+    // treeGeometry, which places the rows: the alignment's rows are the tree's rows. radial.js
+    // draws circular and unrooted trees.
 
     const TREE_PADDING_LEFT = 14;
     const TREE_PADDING_RIGHT = 8;
@@ -65,19 +66,10 @@
         tree.scrollY = Math.max(0, Math.min(maxScroll, tree.scrollY));
     }
 
-    function treeGeometry(width, height, options = {}) {
+    // The width each label style's column of text needs at a font size, 0 for one with no text.
+    function treeLabelWidths(fontSize) {
         const tree = state.tree;
         const layout = tree.layout;
-        const top = treeHeaderHeight();
-        const viewHeight = treeViewHeight(height);
-        const rowHeight = tree.rowHeight;
-        const labels = treeShowLabels() && rowHeight >= TREE_LABEL_MIN_ROW;
-        const fontSize = Math.min(TREE_LABEL_FONT_MAX, rowHeight * 0.8);
-        const radius = Math.min(4, Math.max(1.2, rowHeight * 0.3));
-        const markerStep = radius * 2 + 3;
-        const nodeStyles = state.nodeStyles.filter(style => style.show_node !== false);
-        const colorBars = document.getElementById('tree-show-color-bars').checked
-            ? state.nodeStyles.filter(style => style.color_by) : [];
         const firstLabel = state.labelStyles.findIndex(style => style.text_by);
         let measure = tree.annotationMeasure;
         if (!measure || measure.layout !== layout || measure.fontSize !== fontSize) {
@@ -96,9 +88,36 @@
             measure = {layout, fontSize, labelWidths};
             tree.annotationMeasure = measure;
         }
-        const markerWidth = nodeStyles.length ? (nodeStyles.length - 1) * markerStep + radius + 4 : 4;
-        const stripWidth = colorBars.length ? colorBars.length * (TREE_COLOR_STRIP + 2) + 4 : 0;
-        const textWidth = labels ? measure.labelWidths.reduce((sum, value) => sum + value, 0) : 0;
+        return measure.labelWidths;
+    }
+
+    // The sizes of what is drawn at a tip, for rows (or tips) `rowHeight` apart: its markers,
+    // its labels and the color bars after them.
+    function treeAnnotationSizes(rowHeight) {
+        const radius = Math.min(4, Math.max(1.2, rowHeight * 0.3));
+        const markerStep = radius * 2 + 3;
+        const nodeStyles = state.nodeStyles.filter(style => style.show_node !== false);
+        const colorBars = document.getElementById('tree-show-color-bars').checked
+            ? state.nodeStyles.filter(style => style.color_by) : [];
+        return {
+            rowHeight, radius, markerStep, nodeStyles, colorBars,
+            labels: treeShowLabels() && rowHeight >= TREE_LABEL_MIN_ROW,
+            fontSize: Math.min(TREE_LABEL_FONT_MAX, rowHeight * 0.8),
+            markerWidth: nodeStyles.length ? (nodeStyles.length - 1) * markerStep + radius + 4 : 4,
+            stripWidth: colorBars.length ? colorBars.length * (TREE_COLOR_STRIP + 2) + 4 : 0,
+        };
+    }
+
+    function treeGeometry(width, height, options = {}) {
+        const tree = state.tree;
+        const layout = tree.layout;
+        const top = treeHeaderHeight();
+        const viewHeight = treeViewHeight(height);
+        const rowHeight = tree.rowHeight;
+        const sizes = treeAnnotationSizes(rowHeight);
+        const {markerWidth, stripWidth} = sizes;
+        const labelWidths = treeLabelWidths(sizes.fontSize);
+        const textWidth = sizes.labels ? labelWidths.reduce((sum, value) => sum + value, 0) : 0;
         const annotationWidth = markerWidth + textWidth + stripWidth;
         const labelWidth = Math.min(width * 0.55, markerWidth + textWidth) + stripWidth;
         const treeWidth = options.treeWidth ?? Math.max(40, width - TREE_PADDING_LEFT - TREE_PADDING_RIGHT - labelWidth);
@@ -106,9 +125,7 @@
         const scrollY = options.scrollY ?? tree.scrollY;
         const rowCount = layout.rowNode.length;
         return {
-            width, height, top, viewHeight, rowHeight, labels, fontSize, treeWidth,
-            radius, markerStep, markerWidth, annotationWidth, labelWidths: measure.labelWidths,
-            nodeStyles, colorBars,
+            ...sizes, width, height, top, viewHeight, treeWidth, annotationWidth, labelWidths,
             annotationRight: width - TREE_PADDING_RIGHT - stripWidth,
             stripX: width - TREE_PADDING_RIGHT - stripWidth + 4,
             fullAnnotations: options.fullAnnotations === true,
@@ -185,6 +202,85 @@
         }
     }
 
+    // Text at a point, along a direction; turned around where it would be upside down.
+    function drawTreeText(ctx, text, x, y, angle) {
+        if (angle === 0) {
+            ctx.fillText(text, x, y);
+            return;
+        }
+        const flipped = Math.cos(angle) < -1e-9;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(flipped ? angle + Math.PI : angle);
+        if (flipped) { ctx.textAlign = ctx.textAlign === 'right' ? 'left' : 'right'; }
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+    }
+
+    // Draws what is at a tip, outward along `angle` from the tip's point: a collapsed clade's
+    // wedge, `wedge` long, or a leaf's markers, then the labels. `reach` is how far from the tip
+    // there is room to draw. Markers stay upright, since a triangle's direction has a meaning.
+    function drawTreeTip(ctx, geometry, summary, node, {x, y, angle, wedge, reach}) {
+        const tree = state.tree;
+        const {rowHeight, radius} = geometry;
+        const leaf = tree.children[node].length === 0;
+        const color = summary.color[node];
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        let along = geometry.markerWidth;
+        if (!leaf) {
+            const length = Math.max(wedge, 8);
+            const half = Math.max(0.5, rowHeight * 0.4);
+            ctx.fillStyle = (document.getElementById('tree-color-branches').checked && color) || '#9aa3a8';
+            ctx.globalAlpha = 0.7;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + length * cos + half * sin, y + length * sin - half * cos);
+            ctx.lineTo(x + length * cos - half * sin, y + length * sin + half * cos);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            along = length + 4;
+        } else if (rowHeight >= TREE_DOT_MIN_ROW) {
+            geometry.nodeStyles.forEach((style, index) => {
+                const offset = index * geometry.markerStep;
+                if (offset + radius > reach) { return; }
+                ctx.fillStyle = style === state.nodeStyles[0] ? (summary.coloring ? color : VIEW_MUTED)
+                    : appearanceColor(style, tree.treeToBundle[node], VIEW_MUTED);
+                ctx.beginPath();
+                appendNodeGlyph(ctx, shapeForNode(style, tree.treeToBundle[node]), x + offset * cos, y + offset * sin, radius);
+                ctx.fill();
+            });
+        }
+        if (geometry.labels) {
+            ctx.fillStyle = VIEW_INK;
+            state.labelStyles.forEach((style, index) => {
+                if (!style.text_by || (!leaf && index !== state.labelStyles.findIndex(item => item.text_by))) { return; }
+                const text = treeRowLabel(node, style);
+                const available = Math.min(geometry.labelWidths[index] - 8, reach - along);
+                const shown = geometry.fullAnnotations ? text : treeFittingText(ctx, text, available);
+                if (shown) { drawTreeText(ctx, shown, x + along * cos, y + along * sin, angle); }
+                along += geometry.labelWidths[index];
+            });
+        }
+    }
+
+    // The color of a tip in a node style's color bar. A collapsed clade has only the color its
+    // leaves share.
+    function treeStripColor(style, node, summary) {
+        const tree = state.tree;
+        const color = style === state.nodeStyles[0] ? summary.color[node]
+            : tree.children[node].length === 0 ? appearanceColor(style, tree.treeToBundle[node], null) : null;
+        return color || '#9aa3a8';
+    }
+
+    // The support value or name an internal node is labeled with, '' for none.
+    function treeSupportText(node) {
+        const view = state.tree.view;
+        return view.label[node] || (view.support[node] === null || view.support[node] === undefined
+            ? '' : formatTreeLength(view.support[node]));
+    }
+
     function drawTree(ctx, geometry, summary) {
         const tree = state.tree;
         const layout = tree.layout;
@@ -247,8 +343,7 @@
             ctx.stroke();
         });
 
-        // Rows: a collapsed clade's wedge, a leaf's dot, the colors and the labels.
-        const radius = geometry.radius;
+        // Rows: a collapsed clade's wedge, a leaf's dot, the labels and the colors.
         ctx.font = geometry.fontSize + 'px ' + VIEW_FONT;
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
@@ -256,50 +351,13 @@
             const node = layout.rowNode[row];
             const y = yPx(row);
             const x = xPx(node);
-            const leaf = tree.children[node].length === 0;
-            const color = summary.color[node];
-            let labelX = x + geometry.markerWidth;
-            if (!leaf) {
-                const end = geometry.xOf(layout.cladeMaxX[node]);
-                const half = Math.max(0.5, rowHeight * 0.4);
-                ctx.fillStyle = (colorBranches && color) || '#9aa3a8';
-                ctx.globalAlpha = 0.7;
-                ctx.beginPath();
-                ctx.moveTo(x, y);
-                ctx.lineTo(Math.max(end, x + 8), y - half);
-                ctx.lineTo(Math.max(end, x + 8), y + half);
-                ctx.closePath();
-                ctx.fill();
-                ctx.globalAlpha = 1;
-                labelX = Math.max(end, x + 8) + 4;
-            } else if (rowHeight >= TREE_DOT_MIN_ROW) {
-                geometry.nodeStyles.forEach((style, index) => {
-                    const markerX = x + index * geometry.markerStep;
-                    if (markerX + radius > geometry.annotationRight) { return; }
-                    ctx.fillStyle = style === state.nodeStyles[0] ? (summary.coloring ? color : VIEW_MUTED)
-                        : appearanceColor(style, tree.treeToBundle[node], VIEW_MUTED);
-                    ctx.beginPath();
-                    appendNodeGlyph(ctx, shapeForNode(style, tree.treeToBundle[node]), markerX, y, radius);
-                    ctx.fill();
-                });
-            }
-            if (geometry.labels) {
-                ctx.fillStyle = VIEW_INK;
-                state.labelStyles.forEach((style, index) => {
-                    if (!style.text_by || (!leaf && index !== state.labelStyles.findIndex(item => item.text_by))) { return; }
-                    const text = treeRowLabel(node, style);
-                    const available = Math.min(geometry.labelWidths[index] - 8, geometry.annotationRight - labelX);
-                    const shown = geometry.fullAnnotations ? text : treeFittingText(ctx, text, available);
-                    if (shown) { ctx.fillText(shown, labelX, y); }
-                    labelX += geometry.labelWidths[index];
-                });
-            }
+            drawTreeTip(ctx, geometry, summary, node, {
+                x, y, angle: 0, wedge: geometry.xOf(layout.cladeMaxX[node]) - x, reach: geometry.annotationRight - x,
+            });
             geometry.colorBars.forEach((style, index) => {
-                const stripColor = style === state.nodeStyles[0] ? color
-                    : leaf ? appearanceColor(style, tree.treeToBundle[node], null) : null;
                 const stripX = geometry.stripX + index * (TREE_COLOR_STRIP + 2);
                 if (stripX >= 0 && stripX + TREE_COLOR_STRIP <= width - TREE_PADDING_RIGHT) {
-                    ctx.fillStyle = stripColor || '#9aa3a8';
+                    ctx.fillStyle = treeStripColor(style, node, summary);
                     ctx.fillRect(stripX, y - rowHeight / 2, TREE_COLOR_STRIP, Math.max(rowHeight, 1));
                 }
             });
@@ -319,8 +377,7 @@
                 if (row < rowStart || row > rowEnd) {
                     return;
                 }
-                const text = view.label[node] || (view.support[node] === null || view.support[node] === undefined
-                    ? '' : formatTreeLength(view.support[node]));
+                const text = treeSupportText(node);
                 if (text) {
                     ctx.fillText(text, xPx(node) - 3, yPx(row) - 2);
                 }
@@ -494,8 +551,13 @@
         if (tree.rowHeight === null) {
             tree.rowHeight = Math.min(TREE_ROW_HEIGHT_DEFAULT, treeFitRowHeight(treePane.height));
         }
-        treeClampView(treePane.height);
         const summary = treeCladeSummaries();
+        updateTreeDaylightControl();
+        if (tree.layout.radial) {
+            renderRadialTree(treePane, summary);
+            return;
+        }
+        treeClampView(treePane.height);
         drawTree(treePane.ctx, treeGeometry(treePane.width, treePane.height), summary);
         if (tree.msa) {
             const msaPane = viewCanvasContext(document.getElementById('msa-canvas'));
@@ -526,6 +588,10 @@
     // Both panes as they are shown, drawn onto `ctx` side by side.
     function drawTreeViewExport(ctx, treeWidth, msaWidth, height, options = {}) {
         const summary = treeCladeSummaries(options.preview !== false);
+        if (state.tree.layout.radial) {
+            drawRadialTree(ctx, treeRadialGeometry(treeWidth, height, options), summary);
+            return;
+        }
         const geometry = treeGeometry(treeWidth, height, options);
         drawTree(ctx, geometry, summary);
         if (msaWidth > 0) {
@@ -537,6 +603,7 @@
     }
 
     function treeExportSize() {
+        if (state.tree.layout.radial) { return treeRadialExportSize(); }
         const treeRect = document.getElementById('tree-canvas').getBoundingClientRect();
         const msaRect = state.tree.msa ? document.getElementById('msa-canvas').getBoundingClientRect() : {width: 0};
         const size = {treeWidth: treeRect.width, msaWidth: msaRect.width, height: treeRect.height, options: {}};

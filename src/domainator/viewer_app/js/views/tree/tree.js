@@ -2,10 +2,11 @@
     //
     // A bundle's views.tree holds the tree as arrays over its nodes in preorder (parent, length,
     // label, support), so a node's subtree is the run of nodes from it up to its preorder end,
-    // and leaf_nodes[i] is the tree node of the bundle's node i. The layout is rectangular: one
-    // row per visible leaf (a collapsed clade takes one row), each internal node halfway between
-    // its first and last visible child, and x the distance from the root (a phylogram) or, in a
-    // cladogram, the number of steps above the deepest leaf.
+    // and leaf_nodes[i] is the tree node of the bundle's node i. The layout has one row per
+    // visible leaf (a collapsed clade takes one row), each internal node halfway between its
+    // first and last visible child, and x the distance from the root (a phylogram) or, in a
+    // cladogram, the number of steps above the deepest leaf. A circular or unrooted tree is
+    // placed from that layout (see radial_layout.js).
 
     const TREE_ROW_HEIGHT_DEFAULT = 16;
     const TREE_ROW_HEIGHT_MAX = 40;
@@ -59,6 +60,9 @@
             rowHeight: null,
             scrollY: 0,
             msaScrollX: 0,
+            // The view of a circular or unrooted tree: the point at the canvas's center, in the
+            // layout's world units, and the pixels per unit; null until a paint fits the tree.
+            camera: null,
             layout: null,
             msaConsensus: null,
             cladeConsensus: new Map(),
@@ -86,6 +90,11 @@
 
     function treeLayoutMode() {
         return document.getElementById('tree-layout').value;
+    }
+
+    // How the tree is laid out: 'rectangular', 'circular' or 'unrooted'.
+    function treeShape() {
+        return document.getElementById('tree-shape').value;
     }
 
     function treeLadderized() {
@@ -143,7 +152,14 @@
                 nodeRow[node] = (nodeRow[children[0]] + nodeRow[children[children.length - 1]]) / 2;
             }
         }
-        tree.layout = {x, maxX: maxX || 1, cladeMaxX, rowNode, nodeRow, visibleOrder, displayChildren};
+        tree.layout = {x, maxX: maxX || 1, cladeMaxX, rowNode, nodeRow, visibleOrder, displayChildren, radial: null};
+        if (treeShape() !== 'rectangular') {
+            tree.layout.radial = treeRadialLayout(tree, tree.layout, {
+                shape: treeShape(),
+                cladogram: treeLayoutMode() === 'cladogram',
+                daylight: document.getElementById('tree-daylight').checked,
+            });
+        }
         tree.cladeConsensus = new Map();
     }
 

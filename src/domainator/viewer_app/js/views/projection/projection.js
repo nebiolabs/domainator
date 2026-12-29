@@ -223,8 +223,7 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.fillText(xAxis, area.left + area.width / 2, height - 4);
-        // Rotated text needs ctx.rotate, which an SVG export does not record, so the y axis is
-        // labeled above the plot instead.
+        // The y axis is labeled above the plot, where its name reads without turning.
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(yAxis, 4, 2);

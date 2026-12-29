@@ -6,6 +6,14 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
 
 ## Unreleased
 
+### Added
+- The Domainator Viewer draws trees in circular and unrooted layouts as well as rectangular
+  (**Tree layout** in View Settings), with an equal-daylight option for unrooted trees.
+  Selection, collapsing, coloring, color bars, rerooting, the cut, sessions and PNG/SVG
+  exports work in all three; the alignment is shown beside rectangular trees only. See
+  [Tree layouts](docs/ssn_viewer.md#tree-layouts). Older viewers open sessions saved with
+  these layouts as rectangular trees, and report the settings they skip.
+
 ### Fixed
 - `domainate` and `domain_search` no longer annotate a nucleotide (nhmmer) hit twice on a
   target longer than one nhmmer window (262,144 residues). nhmmer searches such a target in

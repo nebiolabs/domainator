@@ -26,6 +26,7 @@
     function treeHitTest(point) {
         const tree = state.tree;
         const layout = tree.layout;
+        if (layout.radial) { return treeRadialHitTest(point); }
         const geometry = treeGeometry(point.width, point.height);
         const row = treeRowAt(point, geometry);
         if (row >= 0 && point.x >= geometry.xPx(layout.rowNode[row]) - TREE_HIT_SLOP) {
@@ -103,29 +104,42 @@
     }
 
     // Selects (or with `deselect`, deselects) the leaves of the rows a box spans. In the tree
-    // pane the box must also reach a row's tip.
+    // pane the box must also reach a row's tip. In a circular or unrooted tree it is the tips
+    // themselves that must be in the box.
     function treeSelectInBox(box, inTreePane) {
         const tree = state.tree;
+        if (tree.layout.radial) {
+            treeSelectTips(treeRadialTipsInBox(box), box.deselect);
+            return;
+        }
         const geometry = treeGeometry(box.width, box.height);
         const y0 = Math.min(box.y0, box.y1);
         const y1 = Math.max(box.y0, box.y1);
         const x1 = Math.max(box.x0, box.x1);
-        let changed = false;
+        const tips = [];
         for (let row = geometry.rowStart; row <= geometry.rowEnd; row++) {
             const y = geometry.yPx(row);
             const node = tree.layout.rowNode[row];
-            if (y < y0 || y > y1 || (inTreePane && x1 < geometry.xPx(node) - TREE_HIT_SLOP)) {
-                continue;
+            if (y >= y0 && y <= y1 && !(inTreePane && x1 < geometry.xPx(node) - TREE_HIT_SLOP)) {
+                tips.push(node);
             }
+        }
+        treeSelectTips(tips, box.deselect);
+    }
+
+    // Selects, or deselects, every leaf of the given leaves and collapsed clades.
+    function treeSelectTips(tips, deselect) {
+        let changed = false;
+        tips.forEach(node => {
             treeCladeLeaves(node).forEach(index => {
-                if (box.deselect) {
+                if (deselect) {
                     changed = state.selectedNodeIndices.delete(index) || changed;
                 } else if (!state.selectedNodeIndices.has(index)) {
                     state.selectedNodeIndices.add(index);
                     changed = true;
                 }
             });
-        }
+        });
         if (changed) {
             updateMetadataTable();
         }
@@ -184,7 +198,7 @@
             press = {
                 id: event.pointerId, point, moved: false,
                 box: event.shiftKey, deselect: event.altKey,
-                scrollY: state.tree.scrollY, scrollX: state.tree.msaScrollX,
+                scrollY: state.tree.scrollY, scrollX: state.tree.msaScrollX, camera: state.tree.camera,
             };
         });
         canvas.addEventListener('pointermove', event => {
@@ -206,6 +220,9 @@
                 if (press.moved) {
                     if (press.box) {
                         state.tree.box = {canvas, x0: press.point.x, y0: press.point.y, x1: point.x, y1: point.y};
+                    } else if (state.tree.layout.radial) {
+                        const {x, y, zoom} = press.camera;
+                        state.tree.camera = {x: x - dx / zoom, y: y - dy / zoom, zoom};
                     } else {
                         state.tree.scrollY = press.scrollY - dy;
                         if (!inTreePane) {
@@ -271,7 +288,9 @@
             const unit = event.deltaMode === 1 ? TREE_LINE_PIXELS : event.deltaMode === 2 ? point.height : 1;
             const deltaX = event.deltaX * unit;
             const deltaY = event.deltaY * unit;
-            if (event.ctrlKey || event.metaKey) {
+            if (state.tree.layout.radial) {
+                treeZoomCamera(Math.pow(2, -deltaY * (event.ctrlKey || event.metaKey ? 0.004 : 0.002)), point);
+            } else if (event.ctrlKey || event.metaKey) {
                 const factor = Math.pow(2, -deltaY * 0.004);
                 if (inTreePane) {
                     treeZoomRows(factor, point);
@@ -309,7 +328,8 @@
         pane.ctx.restore();
     }
 
-    // Scrolls the first selected row into the middle of the view.
+    // Scrolls the first selected row into the middle of the view, or centers a circular or
+    // unrooted tree's view on all the selected tips.
     function treeFocusSelection() {
         const tree = state.tree;
         if (!tree) { return; }
@@ -317,6 +337,11 @@
         const row = tree.layout.rowNode.findIndex(node => summary.selected[node] > 0);
         if (row < 0) {
             setStatus('No leaves are selected.');
+            return;
+        }
+        if (tree.layout.radial) {
+            treeCenterCamera(tree.layout.rowNode.filter(node => summary.selected[node] > 0));
+            renderTreeView();
             return;
         }
         const height = document.getElementById('tree-canvas').getBoundingClientRect().height;
@@ -327,6 +352,11 @@
     function treeResetView() {
         const tree = state.tree;
         if (!tree) { return; }
+        if (tree.layout.radial) {
+            tree.camera = null;
+            renderTreeView();
+            return;
+        }
         tree.rowHeight = null;
         tree.scrollY = 0;
         tree.msaScrollX = 0;
@@ -350,7 +380,7 @@
         button.disabled = node === null;
         button.title = node === null
             ? 'Select exactly one complete internal clade with at least two child subtrees (the whole tree is allowed)'
-            : 'Exchange the top and bottom child subtrees, preserving the order inside each subtree';
+            : 'Exchange the top and bottom child subtrees (the first and last around a circular or unrooted tree), preserving the order inside each subtree';
     }
 
     function treeSwapChildren() {
@@ -372,6 +402,33 @@
         setStatus('Swapped top and bottom child subtrees; ordering inside each subtree is unchanged.');
     }
 
+    // Shows the controls and the notes that go with how the tree is laid out. The alignment's
+    // rows are a rectangular tree's rows, so the other layouts have the whole stage.
+    function updateTreeShapeControls() {
+        const tree = state.tree;
+        const rectangular = treeShape() === 'rectangular';
+        document.getElementById('msa-pane').hidden = !tree.msa || !rectangular;
+        document.querySelectorAll('.tree-msa-display').forEach(element => { element.hidden = !tree.msa || !rectangular; });
+        document.querySelectorAll('.tree-rectangular-only').forEach(element => { element.hidden = !rectangular; });
+        document.querySelectorAll('.tree-radial-only').forEach(element => { element.hidden = rectangular; });
+        document.querySelectorAll('.tree-unrooted-only').forEach(element => { element.hidden = treeShape() !== 'unrooted'; });
+        // A small rectangular tree gets a stage just tall enough for its rows at the default height.
+        const wanted = tree.leafCount[0] * TREE_ROW_HEIGHT_DEFAULT + treeHeaderHeight() + TREE_PADDING_BOTTOM + 2;
+        document.querySelector('.tree-stage').style.height =
+            rectangular && wanted < window.innerHeight * 0.78 ? Math.max(320, wanted) + 'px' : '';
+    }
+
+    // Collapsing clades can bring a tree under the size the spread layout is limited to.
+    function updateTreeDaylightControl() {
+        const tips = state.tree.layout.rowNode.length;
+        const tooMany = tips > TREE_DAYLIGHT_MAX_TIPS;
+        document.getElementById('tree-daylight').disabled = tooMany;
+        document.getElementById('tree-daylight-control').title = tooMany
+            ? 'Not available for more than ' + TREE_DAYLIGHT_MAX_TIPS.toLocaleString() + ' visible tips (this tree shows ' +
+                tips.toLocaleString() + '). Collapse some clades to use it.'
+            : 'Turn the clades around each internal node until the gaps between them are equal (the equal-daylight layout). Off, each clade gets an angle in proportion to its number of tips (equal-angle).';
+    }
+
     function setupTreeViewControls() {
         document.getElementById('tree-swap-children').addEventListener('click', treeSwapChildren);
         for (const mode of ['midpoint', 'selection', 'original']) {
@@ -385,7 +442,16 @@
             updateTreeCutLabel();
             renderTreeView();
         };
-        document.getElementById('tree-layout').addEventListener('change', relayout);
+        // A new layout is a new picture, so it is fitted to the canvas again.
+        const refit = () => {
+            if (!state.tree) { return; }
+            state.tree.camera = null;
+            updateTreeShapeControls();
+            relayout();
+        };
+        ['tree-shape', 'tree-daylight', 'tree-layout'].forEach(id => {
+            document.getElementById(id).addEventListener('change', refit);
+        });
         document.getElementById('tree-ladderize').addEventListener('change', relayout);
         ['tree-show-labels', 'tree-show-support', 'tree-show-color-bars', 'tree-color-branches', 'msa-scheme', 'msa-column-width'].forEach(id => {
             document.getElementById(id).addEventListener('change', () => renderTreeView());

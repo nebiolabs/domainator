@@ -292,9 +292,11 @@
 // @include views/ssn/split_chart_hover.js
 // @include common/svg_context.js
 // @include views/tree/tree.js
+// @include views/tree/radial_layout.js
 // @include views/tree/rooting.js
 // @include views/tree/msa.js
 // @include views/tree/render.js
+// @include views/tree/radial.js
 // @include views/tree/controls.js
 // @include views/tree/view.js
 // @include views/projection/projection.js
