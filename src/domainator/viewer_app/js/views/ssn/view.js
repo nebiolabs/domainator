@@ -226,6 +226,12 @@
             }
             return targets;
         },
+        menuSettings: () => [
+            'layout-algorithm', 'sort-components-by-size', 'show-node-counts', 'render-cluster-bounds', 'reduce-elongation',
+            // These say what a minimum cluster size does, so they do nothing without one.
+            ...(Number(document.getElementById('min-cluster-size').value) > 1 ? ['leaf-pruning-only', 'collapse-long-paths'] : []),
+            'focus-largest-cluster',
+        ],
         menuActions: () => [
             {label: 'Save extraction…', disabled: state.selectedNodeIndices.size === 0, run: saveExtractionFile},
         ],

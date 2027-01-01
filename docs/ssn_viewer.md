@@ -408,6 +408,11 @@ Right-click the canvas of a network, a tree (or its alignment) or a projection f
   Select or deselect it, select only it, or copy a single node's name. A clade can also be
   collapsed or expanded, have its children swapped, or be rooted on, and a leaf can be rooted on,
   without selecting it first.
+- **View settings**, with a check mark on those that are on: the layout of a network or a tree, a
+  tree's branch lengths, root marker, ladderizing, support values, labels, branch colors and color
+  bars, the alignment's colors, a network's sorting, count labels, cluster bounds and minimum-size options, and the axes
+  of a 3D projection. They are the controls in [View Settings](#view-settings), so changing one
+  here changes it there, and only those that apply are listed.
 - **The view**: reset it or export it, as the buttons in View Settings do. A network's menu also
   has **Save extraction…**, and a tree's has **Expand all clades** and **Restore original root** when
   they apply.
@@ -835,6 +840,7 @@ open, exactly as it is for the bundle it came from.
 | `Escape` | Any dialog or menu | Close it |
 | Right-click | Network, tree, alignment or projection | Open [the menu](#the-right-click-menu) |
 | `↑` / `↓` / `Home` / `End`, `Enter` | Right-click menu | Move between commands, run one |
+| `→` / `←` | Right-click menu | Open or close a setting's choices |
 | `↑` / `↓` / `Home` / `End` | Chart glyph menu | Move between kinds |
 | `Enter` | Chart glyph menu | Open the highlighted kind |
 | Hover | Split chart | Readout for the merge or the moving-sum line under the pointer |

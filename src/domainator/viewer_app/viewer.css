@@ -850,14 +850,47 @@
         opacity: 0.55;
         cursor: default;
     }
-    #view-menu {
-        max-width: 340px;
+    #view-menu,
+    #view-submenu {
+        max-width: 360px;
         max-height: calc(100vh - 16px);
         overflow-y: auto;
+        overscroll-behavior: contain;
         outline: none;
     }
-    #view-menu button {
-        padding: 5px 10px;
+    #view-submenu {
+        min-width: 0;
+        z-index: 1101;
+    }
+    #view-menu button,
+    #view-submenu button {
+        display: flex;
+        gap: 14px;
+        padding: 4px 10px;
+    }
+    /* Room for the check mark of a setting that is on. */
+    #view-menu .menu-settings button,
+    #view-submenu button {
+        position: relative;
+        padding-left: 28px;
+    }
+    .cc-menu button[aria-checked="true"]::before {
+        content: "✓";
+        position: absolute;
+        left: 10px;
+    }
+    .menu-value {
+        flex: 1;
+        color: var(--muted);
+        text-align: right;
+        white-space: nowrap;
+    }
+    .menu-value::after {
+        content: "▸";
+        margin-left: 6px;
+    }
+    .cc-menu button[aria-expanded="true"] {
+        background: rgba(200, 85, 61, 0.10);
     }
     .menu-section + .menu-section {
         margin-top: 5px;

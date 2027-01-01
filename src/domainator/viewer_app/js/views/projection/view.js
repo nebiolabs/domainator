@@ -83,6 +83,7 @@
             const index = nearestProjectionPoint(projectionCanvasPoint(event));
             return index === null ? [] : [{title: nodeId(index), noun: 'point', nodes: [index], actions: []}];
         },
+        menuSettings: () => ['projection-axes'],
         menuActions: () => [],
         updateSelectionControls: selectedCount => {
             document.getElementById('focus-selection').disabled = selectedCount === 0;

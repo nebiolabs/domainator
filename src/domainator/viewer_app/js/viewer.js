@@ -33,6 +33,8 @@
         splitChartSuppressClick: false,
         // {columnName, anchor} while a column header's chart menu is open.
         columnChartMenu: null,
+        // The timer that opens or closes the right-click menu's side menu.
+        viewSubmenuTimer: null,
         // {columnName, kind} while the chart dialog is open, and the built
         // artifact the four export buttons hand out (so they never rebuild it).
         columnChart: null,

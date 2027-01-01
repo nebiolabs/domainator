@@ -20,7 +20,7 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   [Opening trees, alignments and tables](docs/ssn_viewer.md#opening-trees-alignments-and-tables).
 - Right-clicking a network, tree, alignment or projection in the Domainator Viewer opens a menu
   that clears, inverts or focuses the selection, acts on the node, cluster, leaf, clade or point
-  under the pointer, and resets or exports the view. See
+  under the pointer, changes common view settings, and resets or exports the view. See
   [The right-click menu](docs/ssn_viewer.md#the-right-click-menu).
 
 ### Changed

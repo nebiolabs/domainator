@@ -164,6 +164,8 @@
         resetView: treeResetView,
         nodeNouns: {one: 'leaf', many: 'leaves'},
         menuTargets: treeMenuTargets,
+        menuSettings: () => ['tree-shape', 'tree-daylight', 'tree-layout', 'tree-show-root', 'tree-ladderize', 'tree-show-support',
+            'tree-show-labels', 'tree-color-branches', 'tree-show-color-bars', 'msa-scheme'],
         menuActions: () => [
             ...(state.tree.collapsed.size > 0 ? [{label: 'Expand all clades', run: treeExpandAll}] : []),
             ...(state.tree.rootLocation !== null ? [{label: 'Restore original root', run: () => rerootTree('original')}] : []),

@@ -68,12 +68,26 @@ def _menu(page, point):
     """Right-clicks the point and returns the menu's enabled commands."""
     page.mouse.click(*point, button="right")
     assert page.is_visible("#view-menu")
-    return page.eval_on_selector_all("#view-menu button:not(:disabled)", "buttons => buttons.map(button => button.textContent)")
+    return page.eval_on_selector_all("#view-menu button:not(:disabled) .menu-label", "labels => labels.map(label => label.textContent)")
 
 
 def _run(page, label):
-    page.get_by_role("menuitem", name=label, exact=True).click()
+    page.locator("#view-menu button").filter(has=page.get_by_text(label, exact=True)).click()
     assert not page.is_visible("#view-menu")
+
+
+def _settings(page):
+    """The menu's view settings: whether each is on, or the choice it has."""
+    return page.evaluate("""Object.fromEntries(Array.from(document.querySelectorAll('.menu-settings button'), button => [
+        button.querySelector('.menu-label').textContent,
+        button.querySelector('.menu-value')?.textContent ?? (button.hasAttribute('aria-checked') ? button.getAttribute('aria-checked') === 'true' : null),
+    ]))""")
+
+
+def _choose(page, setting, option):
+    page.locator("#view-menu button").filter(has=page.get_by_text(setting, exact=True)).hover()
+    page.get_by_role("menuitemradio", name=option, exact=True).click()
+    assert not page.is_visible("#view-menu") and not page.is_visible("#view-submenu")
 
 
 def _titles(page):
@@ -259,3 +273,95 @@ def test_menu_from_the_keyboard(open_view):
     assert page.evaluate("document.activeElement.textContent") == "Clear selection (2 leaves)"
     page.keyboard.press("Enter")
     assert _selected(page) == [] and not page.is_visible("#view-menu")
+
+
+def test_tree_settings(open_view):
+    page = open_view("tree")
+    corner = _corner(page)
+    _menu(page, corner)
+    assert _settings(page) == {
+        "Tree layout": "Rectangular", "Branch lengths": "As given (phylogram)", "Ladderize (smaller clades first)": False,
+        "Show support values": True, "Show leaf labels": True, "Color tree": True, "Show color bars": True}
+    _choose(page, "Branch lengths", "Equal (cladogram)")
+    assert page.input_value("#tree-layout") == "cladogram" and page.evaluate("state.tree.layout.maxX") == 3
+    _menu(page, corner)
+    _run(page, "Show leaf labels")
+    assert not page.is_checked("#tree-show-labels")
+    for label, control in (("Color tree", "#tree-color-branches"), ("Show color bars", "#tree-show-color-bars")):
+        _menu(page, corner)
+        _run(page, label)
+        assert not page.is_checked(control)
+
+    _menu(page, corner)
+    _choose(page, "Tree layout", "Unrooted")
+    assert page.input_value("#tree-shape") == "unrooted" and page.evaluate("state.tree.layout.radial !== null")
+    corner = _corner(page)
+    _menu(page, corner)
+    settings = _settings(page)
+    assert settings["Show root marker"] is True and settings["Spread clades evenly (equal daylight)"] is False
+    assert settings["Tree layout"] == "Unrooted" and settings["Show leaf labels"] is False
+    before = page.evaluate("viewerCanvas().toDataURL()")
+    _run(page, "Show root marker")
+    assert not page.is_checked("#tree-show-root") and page.evaluate("viewerCanvas().toDataURL()") != before
+    _menu(page, corner)
+    assert _settings(page)["Show root marker"] is False
+
+
+def test_alignment_and_network_and_projection_settings(open_view):
+    page = open_view("msa")
+    _menu(page, _corner(page))
+    _choose(page, "Alignment colors", "Identity to consensus")
+    assert page.input_value("#msa-scheme") == "identity"
+
+    page = open_view("ssn")
+    _menu(page, _corner(page))
+    settings = _settings(page)
+    assert settings["Layout algorithm"] == "Packed (no edges)" and settings["Sort clusters by size"] is True
+    assert not any(name in settings for name in ("Render nodes", "Show edge score labels", "Collapse long paths"))
+    _run(page, "Sort clusters by size")
+    assert page.get_attribute("#sort-components-by-size", "aria-pressed") == "false"
+    _menu(page, _corner(page))
+    _choose(page, "Layout algorithm", "Treemap (no edges)")
+    assert page.evaluate("currentLayoutAlgorithm()") == "treemap"
+    page.fill("#min-cluster-size", "2")
+    page.evaluate("viewerCanvas().scrollIntoView({block: 'center'})")
+    commands = _menu(page, _corner(page))
+    assert "Collapse long paths" in _settings(page) and "Collapse long paths" not in commands
+    assert "Sort clusters by size" not in commands  # a treemap has no order
+
+    page = open_view("projection")
+    _menu(page, _corner(page))
+    assert _settings(page) == {}
+
+
+def test_side_menu_from_the_keyboard_and_at_the_edge(open_view):
+    page = open_view("tree")
+    box = page.evaluate("(() => { const r = viewerCanvas().getBoundingClientRect(); return [r.left, r.top, r.right]; })()")
+    _menu(page, (box[0] + 12, box[1] + 12))
+    button = page.locator("#view-menu button[aria-haspopup]").first
+    button.focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("document.activeElement.textContent") == "Rectangular"
+    page.keyboard.press("ArrowLeft")
+    assert not page.is_visible("#view-submenu") and page.evaluate("document.activeElement.getAttribute('aria-haspopup')") == "menu"
+    page.keyboard.press("Enter")
+    page.keyboard.press("Escape")
+    assert not page.is_visible("#view-submenu") and page.is_visible("#view-menu")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    assert page.input_value("#tree-shape") == "circular" and not page.is_visible("#view-menu")
+
+    # Without room on the right, the side menu opens on the left. It closes when the pointer
+    # rests on another command.
+    page.set_viewport_size({"width": int(box[2]), "height": 1000})
+    page.evaluate("viewerCanvas().scrollIntoView({block: 'center'})")
+    right = page.evaluate("Math.min(window.innerWidth, viewerCanvas().getBoundingClientRect().right) - 15")
+    _menu(page, (right, _corner(page)[1]))
+    page.locator("#view-menu button[aria-haspopup]").first.hover()
+    page.wait_for_selector("#view-submenu", state="visible")
+    menu, side = page.locator("#view-menu").bounding_box(), page.locator("#view-submenu").bounding_box()
+    assert 0 <= side["x"] and side["x"] + side["width"] <= menu["x"] + 5
+    page.locator("#view-menu button").filter(has_text="Invert selection").hover()
+    page.wait_for_selector("#view-submenu", state="hidden")
+    assert page.is_visible("#view-menu")
