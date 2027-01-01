@@ -42,20 +42,6 @@
         }
     }
 
-    async function decodeBundleFile(file) {
-        if (browserSupportsBundleLoading()) {
-            try {
-                const stream = file.stream().pipeThrough(new DecompressionStream('gzip'));
-                const text = await new Response(stream).text();
-                return JSON.parse(text);
-            } catch (error) {
-                console.warn('gzip decode failed, trying plain JSON', error);
-            }
-        }
-        const text = await file.text();
-        return JSON.parse(text);
-    }
-
     function base64ToBytes(base64Value) {
         return Uint8Array.from(atob(base64Value), c => c.charCodeAt(0));
     }

@@ -1,4 +1,4 @@
-    // The listeners of the controls every view has: opening a file, coloring and labeling,
+    // The listeners of the controls every view has: coloring and labeling,
     // the color picker, the metadata table and the selection.
     function setupSharedViewerControls() {
         // The view toolbar's buttons act on whichever view is open.
@@ -6,19 +6,6 @@
         document.getElementById('export-svg').addEventListener('click', () => runImageExport(() => activeView().exportSvg()));
         document.getElementById('focus-selection').addEventListener('click', () => activeView().focusSelection());
         document.getElementById('reset-view').addEventListener('click', () => activeView().resetView());
-        document.getElementById('bundle-file').addEventListener('change', async event => {
-            const file = event.target.files?.[0];
-            if (!file) {
-                return;
-            }
-            try {
-                const bundle = await decodeBundleFile(file);
-                installBundle(bundle);
-            } catch (error) {
-                console.error(error);
-                setStatus('Failed to load bundle: ' + error.message);
-            }
-        });
         document.getElementById('export-selected').addEventListener('click', exportSelection);
         document.getElementById('save-session').addEventListener('click', saveSessionFile);
         document.getElementById('rename-network').addEventListener('click', openRenameNetworkDialog);

@@ -48,9 +48,9 @@
                 'tree-expand-all', 'export-newick', 'export-fasta'].forEach(id => {
                 document.getElementById(id).disabled = false;
             });
-            document.querySelectorAll('.tree-msa-control').forEach(element => { element.hidden = !tree.msa; });
             document.getElementById('tree-shape').value = 'rectangular';
             document.getElementById('tree-daylight').checked = false;
+            document.getElementById('tree-show-root').checked = true;
             document.getElementById('tree-show-support').disabled = !tree.hasSupport;
             document.getElementById('tree-cut').value = String(TREE_CUT_DEFAULT);
             document.getElementById('metadata-add-cluster-column').title =
@@ -66,6 +66,7 @@
         sessionFields: shared => [
             domValueField('view', 'tree_shape', 'tree-shape'),
             domCheckboxField('view', 'tree_daylight', 'tree-daylight'),
+            domCheckboxField('view', 'tree_show_root', 'tree-show-root'),
             domValueField('view', 'tree_layout', 'tree-layout'),
             domCheckboxField('view', 'tree_ladderize', 'tree-ladderize'),
             domCheckboxField('view', 'tree_show_labels', 'tree-show-labels'),

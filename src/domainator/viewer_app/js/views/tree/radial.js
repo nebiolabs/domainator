@@ -16,6 +16,7 @@
     const TREE_LEADER_MIN_ROW = 4;
     const TREE_LEADER_COLOR = 'rgba(92, 106, 112, 0.3)';
     const TREE_SCALE_BAR_PIXELS = 120;
+    const TREE_ROOT_MARKER_RADIUS = 5;
 
     // The sizes of the annotations at a zoom. Labels are measured once, at the largest font,
     // because zooming and fitting pass through many sizes.
@@ -216,20 +217,60 @@
         });
     }
 
+    // Per node, the color of the branch above it in an unrooted tree, null for none: the color
+    // all the leaves on one side of it share, whichever side the root is on. When each side has
+    // a color of its own it is the smaller side's, or of equal sides the one without the
+    // bundle's first leaf.
+    function treeUnrootedBranchColors(tree, colors) {
+        const {children, leafCount} = tree;
+        // The colors of two groups of leaves taken together; undefined is a group of none.
+        const merge = (left, right) => left === undefined ? right : right === undefined || left === right ? left : null;
+        // The color of the leaves that are not below each node.
+        const outside = new Array(tree.count);
+        for (let node = 0; node < tree.count; node++) {
+            let before = outside[node];
+            children[node].forEach(child => {
+                outside[child] = before;
+                before = merge(before, colors[child]);
+            });
+            let after;
+            for (let i = children[node].length - 1; i >= 0; i--) {
+                const child = children[node][i];
+                outside[child] = merge(outside[child], after);
+                after = merge(after, colors[child]);
+            }
+        }
+        const firstLeaf = tree.view.leaf_nodes[0];
+        return colors.map((below, node) => {
+            const beyond = outside[node] ?? null;
+            if (below === null || beyond === null) { return below ?? beyond; }
+            const rest = leafCount[0] - leafCount[node];
+            const holdsFirst = firstLeaf >= node && firstLeaf < tree.subtreeEnd[node];
+            return leafCount[node] < rest || (leafCount[node] === rest && !holdsFirst) ? below : beyond;
+        });
+    }
+
     function drawRadialBranches(ctx, geometry, summary) {
         const tree = state.tree;
         const {origin, width, height} = geometry;
         const colorBranches = document.getElementById('tree-color-branches').checked;
+        const unrooted = tree.layout.radial.shape === 'unrooted';
+        const branchColors = unrooted ? treeUnrootedBranchColors(tree, summary.color) : summary.color;
+        // Whether all the leaves below a node are selected; in an unrooted tree, all the leaves
+        // on either side of its branch.
+        const isSelected = node => {
+            const rest = tree.leafCount[0] - tree.leafCount[node];
+            return summary.selected[node] === tree.leafCount[node] ||
+                (unrooted && rest > 0 && summary.selected[0] - summary.selected[node] === rest);
+        };
         const margin = 6;
         const batches = new Map();
         const selected = {lines: [], arcs: []};
         const add = (node, kind, values) => {
-            const color = (colorBranches && summary.color[node]) || VIEW_INK;
+            const color = (colorBranches && branchColors[node]) || VIEW_INK;
             if (!batches.has(color)) { batches.set(color, {lines: [], arcs: []}); }
             batches.get(color)[kind].push(values);
-            if (summary.selected[node] > 0 && summary.selected[node] === tree.leafCount[node]) {
-                selected[kind].push(values);
-            }
+            if (isSelected(node)) { selected[kind].push(values); }
         };
         // The nearest and the farthest the canvas is from the center, for arcs out of view.
         const nearest = Math.hypot(Math.max(-origin.x, 0, origin.x - width), Math.max(-origin.y, 0, origin.y - height));
@@ -335,7 +376,7 @@
     }
 
     // The cut: a circle around a circular tree's root, or a tick across every branch of an
-    // unrooted tree that crosses it, with the root it is measured from marked.
+    // unrooted tree that crosses it.
     function drawRadialCut(ctx, geometry) {
         const cutX = treeCutX();
         if (!Number.isFinite(cutX) || !(cutX > 0)) { return; }
@@ -364,11 +405,19 @@
             ctx.lineTo(x + tick * Math.sin(angle), y - tick * Math.cos(angle));
         });
         ctx.stroke();
-        ctx.fillStyle = '#ffffff';
+    }
+
+    // Where an unrooted tree's root is. Rerooting moves nothing else in the drawing, and the cut
+    // and the clades a click selects are measured from it.
+    function drawTreeRootMarker(ctx, geometry) {
+        if (state.tree.layout.radial.shape !== 'unrooted' || !document.getElementById('tree-show-root').checked) { return; }
         ctx.beginPath();
-        ctx.moveTo(geometry.sx(0) + 4, geometry.sy(0));
-        ctx.arc(geometry.sx(0), geometry.sy(0), 4, 0, 2 * Math.PI);
+        ctx.moveTo(geometry.sx(0) + TREE_ROOT_MARKER_RADIUS, geometry.sy(0));
+        ctx.arc(geometry.sx(0), geometry.sy(0), TREE_ROOT_MARKER_RADIUS, 0, 2 * Math.PI);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
+        ctx.strokeStyle = VIEW_INK;
+        ctx.lineWidth = 2;
         ctx.stroke();
     }
 
@@ -421,6 +470,7 @@
         }
 
         drawRadialCut(ctx, geometry);
+        drawTreeRootMarker(ctx, geometry);
 
         if (treeLayoutMode() === 'phylogram') {
             const length = niceLength(TREE_SCALE_BAR_PIXELS / geometry.lengthPx(1));

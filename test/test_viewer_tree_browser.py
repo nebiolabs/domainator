@@ -579,7 +579,7 @@ def test_invalid_saved_child_order_is_skipped_atomically(page):
     assert page.pageerrors == []
 
 
-def test_reroot_remaps_valid_child_orders_and_reports_orders_that_no_longer_apply(page):
+def test_reroot_keeps_manual_child_orders(page):
     _select_names(page, ["C", "D"])
     page.click("#tree-swap-children")
     _select_names(page, ["G"])
@@ -587,10 +587,57 @@ def test_reroot_remaps_valid_child_orders_and_reports_orders_that_no_longer_appl
     assert page.evaluate("state.tree.childOrder.size") == 1
     order = _leaf_order(page)
     assert order.index("D") + 1 == order.index("C")
+    # The order around the node is kept when the root moves to another of its branches too.
+    around = order[order.index("C"):] + order[:order.index("C")]
     _select_names(page, ["C"])
     page.click("#tree-root-selection")
-    assert page.evaluate("state.tree.childOrder.size") == 0
+    assert page.evaluate("state.tree.childOrder.size") == 1
+    order = _leaf_order(page)
+    assert order[order.index("C"):] + order[:order.index("C")] == around
+    assert "Cleared" not in page.text_content("#bundle-status")
+    page.click("#tree-root-original")
+    order = _leaf_order(page)
+    assert order.index("D") + 1 == order.index("C")
+    assert page.pageerrors == []
+
+
+def test_reroot_reports_a_child_order_at_a_root_that_is_no_longer_a_branching(page):
+    page.evaluate("""() => {
+        const bundle = JSON.parse(JSON.stringify(state.bundle));
+        bundle.nodes = ['A', 'B', 'C'];
+        bundle.metadata.rows = bundle.nodes.map(() => bundle.metadata.columns.map(() => null));
+        bundle.views.tree = {parent: [-1, 0, 1, 1, 0], length: [0, 2, 1, 3, 8], label: Array(5).fill(null),
+            support: Array(5).fill(null), leaf_nodes: [2, 3, 4], msa: null};
+        installBundle(bundle);
+    }""")
+    _select_names(page, ["A", "B", "C"])
+    page.evaluate("updateMetadataTable()")
+    page.click("#tree-swap-children")
+    assert _leaf_order(page) == ["C", "A", "B"]
+    _select_names(page, ["A"])
+    page.evaluate("updateMetadataTable()")
+    page.click("#tree-root-selection")
     assert "Cleared 1 manual child order" in page.text_content("#bundle-status")
+    assert page.pageerrors == []
+
+
+def test_sessions_rerooted_by_earlier_versions_can_still_restore_the_root(page):
+    original = page.evaluate("treeTopology(state.tree.view)")
+    page.evaluate("""() => {
+        const bundle = JSON.parse(JSON.stringify(state.bundle));
+        const tree = state.tree;
+        const location = treeSelectionRootLocation(tree, tree.view.leaf_nodes[bundle.nodes.indexOf('C')]);
+        const legacy = treeRootedTopology(tree.rootOriginal, location, true).view;
+        if (JSON.stringify(legacy) === JSON.stringify(treeRootedTopology(tree.rootOriginal, location).view)) {
+            throw new Error('the two orders are the same here');
+        }
+        Object.assign(bundle.views.tree, legacy);
+        bundle.app_state = {state_version: 1, view: {tree_rooting: {original: treeTopology(tree.rootOriginal), location}}};
+        installBundle(bundle);
+    }""")
+    assert "skipped" not in page.text_content("#bundle-status")
+    page.click("#tree-root-original")
+    assert page.evaluate("treeTopology(state.tree.view)") == original
     assert page.pageerrors == []
 
 
@@ -861,4 +908,97 @@ def test_color_bars_surround_a_radial_tree(page, shape):
     drawn = page.evaluate("buildTreeViewSVG()")
     page.check("#tree-show-color-bars")
     assert page.evaluate("buildTreeViewSVG()").count("<path") > drawn.count("<path")
+    assert page.pageerrors == []
+
+
+_PLACES = """() => {
+    const g = treeRadialGeometry(800, 600), {view} = state.tree;
+    return state.bundle.nodes.map((_, i) => {
+        let node = view.leaf_nodes[i];
+        while (!Number.isFinite(g.sx(node))) { node = view.parent[node]; }
+        return [g.sx(node), g.sy(node)];
+    });
+}"""
+
+
+@pytest.mark.parametrize("daylight", [False, True])
+@pytest.mark.parametrize("ladderize", [False, True])
+@pytest.mark.parametrize("mode", ["phylogram", "cladogram"])
+def test_rerooting_moves_only_the_root_marker_of_an_unrooted_tree(page, daylight, ladderize, mode):
+    page.select_option("#tree-shape", "unrooted")
+    page.select_option("#tree-layout", mode)
+    page.set_checked("#tree-daylight", daylight)
+    page.set_checked("#tree-ladderize", ladderize)
+    _select_names(page, ["A", "B"])
+    page.evaluate("updateMetadataTable()")
+    page.click("#tree-swap-children")
+    page.evaluate("""() => {
+        const c = state.tree.view.leaf_nodes[state.bundle.nodes.indexOf('C')];
+        treeToggleCollapsed(state.tree.view.parent[c]);
+        state.tree.camera = {x: 0.1, y: 0.2, zoom: 300}; renderTreeView();
+    }""")
+    marker = "() => { const g = treeRadialGeometry(800, 600); return [g.sx(0), g.sy(0)]; }"
+    before, root = page.evaluate(_PLACES), page.evaluate(marker)
+    roots = [root]
+    for how in (["G"], ["E"], ["B"], "midpoint", "original"):
+        if isinstance(how, list):
+            _select_names(page, how)
+            page.evaluate("updateMetadataTable()")
+            how = "selection"
+        page.click(f"#tree-root-{how}")
+        assert page.evaluate("state.tree.collapsed.size") == 1
+        after = page.evaluate(_PLACES)
+        assert [value for each in after for value in each] == pytest.approx([value for each in before for value in each], abs=1e-6)
+        roots.append(page.evaluate(marker))
+    assert roots[-1] == pytest.approx(root, abs=1e-6)
+    assert len({(round(x, 3), round(y, 3)) for x, y in roots}) >= 4
+    assert page.pageerrors == []
+
+
+def test_root_marker_can_be_hidden_and_is_saved(page):
+    marker = 'stroke="#1e2a2f" stroke-width="2"'
+    drawn = lambda: marker in page.evaluate("buildTreeViewSVG()")
+    for shape in ("rectangular", "circular"):
+        page.select_option("#tree-shape", shape)
+        assert not page.is_visible("#tree-show-root") and not drawn()
+    page.select_option("#tree-shape", "unrooted")
+    assert page.is_visible("#tree-show-root") and page.is_checked("#tree-show-root") and drawn()
+    _set_cut(page, 400)
+    page.uncheck("#tree-show-root")
+    assert not drawn()
+    with page.expect_download() as download:
+        page.click("#save-session")
+    bundle = json.loads(gzip.open(download.value.path()).read())
+    assert bundle["app_state"]["view"]["tree_show_root"] is False
+    page.evaluate("bundle => installBundle(bundle)", bundle)
+    assert not page.is_checked("#tree-show-root") and not drawn()
+    assert "skipped" not in page.text_content("#bundle-status")
+    del bundle["app_state"]["view"]["tree_show_root"]
+    page.evaluate("bundle => installBundle(bundle)", bundle)
+    assert page.is_checked("#tree-show-root") and drawn()
+    assert page.pageerrors == []
+
+
+def test_unrooted_branch_colors_and_highlights_do_not_depend_on_the_root(page):
+    page.select_option("#tree-shape", "unrooted")
+    # How much of the drawing is in each branch color, and highlighted, for a selection.
+    drawn = """names => {
+        state.selectedNodeIndices = new Set(names.map(name => state.bundle.nodes.indexOf(name)));
+        const totals = {};
+        let path = 0, from = null;
+        const context = {beginPath() { path = 0; }, moveTo(x, y) { from = [x, y]; },
+            lineTo(x, y) { path += Math.hypot(x - from[0], y - from[1]); from = [x, y]; },
+            stroke() { totals[this.strokeStyle] = (totals[this.strokeStyle] || 0) + path; }};
+        drawRadialBranches(context, treeRadialGeometry(800, 600), treeCladeSummaries());
+        return totals;
+    }"""
+    selections = [[], ["C"], ["A", "B"], ["C", "D", "E", "F"]]
+    before = [page.evaluate(drawn, names) for names in selections]
+    assert len(before[0]) >= 3 and all(len(each) == len(before[0]) + 1 for each in before[1:])
+    for root in ("G", "C", "E", "A"):
+        _select_names(page, [root])
+        page.evaluate("updateMetadataTable()")
+        page.click("#tree-root-selection")
+        for names, expected in zip(selections, before):
+            assert page.evaluate(drawn, names) == pytest.approx(expected, abs=1e-6)
     assert page.pageerrors == []

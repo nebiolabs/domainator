@@ -105,7 +105,9 @@
         const tree = state.tree;
         const count = tree.count;
         const displayChildren = tree.children.map(children => children.slice());
-        if (treeLadderized()) {
+        if (treeLadderized() && treeShape() === 'unrooted') {
+            treeLadderizeUnrooted(tree, displayChildren);
+        } else if (treeLadderized()) {
             displayChildren.forEach(children => children.sort((left, right) => tree.leafCount[left] - tree.leafCount[right]));
         }
         tree.childOrder.forEach((children, node) => { displayChildren[node] = children.slice(); });

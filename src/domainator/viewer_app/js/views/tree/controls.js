@@ -407,6 +407,7 @@
     function updateTreeShapeControls() {
         const tree = state.tree;
         const rectangular = treeShape() === 'rectangular';
+        document.querySelectorAll('.tree-msa-control').forEach(element => { element.hidden = !tree.msa; });
         document.getElementById('msa-pane').hidden = !tree.msa || !rectangular;
         document.querySelectorAll('.tree-msa-display').forEach(element => { element.hidden = !tree.msa || !rectangular; });
         document.querySelectorAll('.tree-rectangular-only').forEach(element => { element.hidden = !rectangular; });
@@ -453,7 +454,7 @@
             document.getElementById(id).addEventListener('change', refit);
         });
         document.getElementById('tree-ladderize').addEventListener('change', relayout);
-        ['tree-show-labels', 'tree-show-support', 'tree-show-color-bars', 'tree-color-branches', 'msa-scheme', 'msa-column-width'].forEach(id => {
+        ['tree-show-labels', 'tree-show-support', 'tree-show-root', 'tree-show-color-bars', 'tree-color-branches', 'msa-scheme', 'msa-column-width'].forEach(id => {
             document.getElementById(id).addEventListener('change', () => renderTreeView());
         });
         document.getElementById('tree-row-height').addEventListener('change', event => {

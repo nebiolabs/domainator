@@ -634,8 +634,8 @@ metadata: {
 }
 ```
 
-`origin: "viewer"` marks a column created in the viewer rather than merged from a
-`--metadata` TSV; it is what lets the viewer offer to delete the column again. Readers
+`origin: "viewer"` marks a column created in the viewer, or added from a table opened in it,
+rather than merged from a `--metadata` TSV; it is what lets the viewer offer to delete the column again. Readers
 that do not know the key can ignore it.
 
 ### The `ssn` view
@@ -845,16 +845,19 @@ The ordinary `views.tree` arrays always contain the **current rooted tree**, so
 readers do not need `app_state` to interpret it. `tree_collapsed` indices refer to
 that current topology. The viewer validates the original topology and checks
 that its saved root regenerates the current arrays before accepting this
-optional restoration state; malformed state is skipped and reported. Sessions
+optional restoration state; malformed state is skipped and reported. Regenerating keeps the
+cyclic order of the branches around every vertex; the viewer also accepts the order
+Domainator up to 1.0.0-rc.4 wrote, which did not. Sessions
 without this field treat their stored tree as the original.
 
-Tree sessions can persist how the tree is laid out. All three fields are optional, and
+Tree sessions can persist how the tree is laid out. These fields are all optional, and
 without them the tree opens rectangular:
 
 - `view.tree_shape`: `"rectangular"` (the default), `"circular"` or `"unrooted"`.
 - `view.tree_daylight`: Boolean, default `false`; whether an unrooted tree uses the
   equal-daylight layout rather than the equal-angle one. It has no effect on a tree with
   more visible tips than the viewer's limit for it.
+- `view.tree_show_root`: Boolean, default `true`; whether an unrooted tree's root is marked.
 - `view.tree_camera`: `null`, or `{"center_x": float, "center_y": float, "zoom": float}`, the
   view of a circular or unrooted tree: the point at the canvas's center and the pixels per
   unit, in units of half the longer side of the tree. `null` fits the tree to the canvas.
@@ -874,8 +877,9 @@ indices**. Each entry is a complete permutation of one internal node's immediate
 children, with no duplicate nodes or child indices. This is a display-order
 override, applied after ladderization, and also used by Newick export; it does not
 change the topology arrays or branch lengths. Descendant orders remain independent.
-Malformed order state is skipped atomically and reported. Rerooting remaps valid
-overrides by original vertex/branch identity and clears ones that no longer match.
+Malformed order state is skipped atomically and reported. Rerooting remaps each
+override, as an order of the branches around its original vertex, and clears one whose
+vertex no longer has two or more children.
 
 In the network view, the viewer can also write an **extraction**: a bundle over a chosen
 subset of nodes, rebuilt from the induced MST edges rather than re-derived from the source

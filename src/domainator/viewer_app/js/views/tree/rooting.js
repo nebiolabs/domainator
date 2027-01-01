@@ -100,7 +100,10 @@
         return {a: ancestor, b: node, offset: target - distance[ancestor]};
     }
 
-    function treeRootedTopology(original, location) {
+    // Keeps the order of the branches around every node, so that the leaves keep their order
+    // around the tree and an unrooted drawing does not change. `legacyOrder` instead gives the
+    // order of versions up to 1.0.0-rc.4, which sessions they saved hold their trees in.
+    function treeRootedTopology(original, location, legacyOrder = false) {
         if (location === null || location?.node === 0) {
             validateRootingTopology(original, original.leaf_nodes.length);
             return {view: treeTopology(original), origins: original.parent.map((_, node) => node), omitted: []};
@@ -118,10 +121,15 @@
             root = graph.length;
             graph.push([]);
             for (const [node, length] of [[a, offset], [b, item.edge.length - offset]]) {
-                graph[node] = graph[node].filter(other => other.node !== (node === a ? b : a));
+                const across = graph[node].findIndex(other => other.node === (node === a ? b : a));
                 const edge = {a: root, b: node, length, support: node === item.edge.b ? item.edge.support : null};
                 graph[root].push({node, edge});
-                graph[node].push({node: root, edge});
+                if (legacyOrder) {
+                    graph[node].splice(across, 1);
+                    graph[node].push({node: root, edge});
+                } else {
+                    graph[node][across] = {node: root, edge};
+                }
             }
         }
         const view = {parent: [], length: [], label: [], support: [], leaf_nodes: new Array(original.leaf_nodes.length)};
@@ -137,8 +145,9 @@
             view.label.push(original.label[node] ?? null);
             view.support.push(edge ? edge.support : null);
             if (bundleIndex.has(node)) { view.leaf_nodes[bundleIndex.get(node)] = index; }
+            const entered = legacyOrder ? 0 : graph[node].findIndex(item => item.node === from) + 1;
             for (let i = graph[node].length - 1; i >= 0; i--) {
-                const item = graph[node][i];
+                const item = graph[node][(entered + i) % graph[node].length];
                 if (item.node !== from) { stack.push({node: item.node, from: node, parent: index, edge: item.edge}); }
             }
         }
@@ -218,13 +227,39 @@
             (node === null ? 'Selection rooting requires one complete clade or leaf, not the entire tree.' : '');
     }
 
+    // The original vertex a node's branch to `neighbor` leads to, looking past a root that was
+    // placed in the middle of the branch.
+    function treeNeighborOrigin(tree, node, neighbor) {
+        const origin = tree.rootOrigins[neighbor];
+        return origin === null ? tree.rootOrigins[tree.children[neighbor].find(child => child !== node)] : origin;
+    }
+
+    // The manual child orders of `previous` for the same tree under another root: each is an
+    // order of the branches around a node, read from wherever the node's parent now is.
+    function treeRemappedChildOrders(previous, tree) {
+        const around = new Map();
+        previous.childOrder.forEach((children, node) => {
+            const neighbors = node > 0 ? [previous.view.parent[node], ...children] : children;
+            around.set(previous.rootOrigins[node], neighbors.map(neighbor => treeNeighborOrigin(previous, node, neighbor)));
+        });
+        const orders = new Map();
+        for (let node = 0; node < tree.count; node++) {
+            const order = around.get(tree.rootOrigins[node]);
+            if (!order || tree.children[node].length < 2) { continue; }
+            const byOrigin = new Map(tree.children[node].map(child => [treeNeighborOrigin(tree, node, child), child]));
+            const first = node > 0
+                ? order.indexOf(treeNeighborOrigin(tree, node, tree.view.parent[node])) + 1
+                : Math.max(0, order.findIndex(origin => byOrigin.has(origin)));
+            const children = order.map((_, i) => order[(first + i) % order.length])
+                .filter(origin => byOrigin.has(origin)).map(origin => byOrigin.get(origin));
+            if (children.length === tree.children[node].length) { orders.set(node, children); }
+        }
+        return orders;
+    }
+
     function installRootedTree(result, location, message) {
         const previous = state.tree;
         const boundaries = new Set(Array.from(previous.collapsed, node => treeCladeBoundary(previous, node)));
-        const childOrders = new Map(Array.from(previous.childOrder, ([node, children]) => [
-            node === 0 ? 'root' : treeCladeBoundary(previous, node),
-            children.map(child => previous.rootOrigins[child]),
-        ]));
         const view = {...previous.view, ...result.view};
         const tree = createTreeState({...state.bundle, views: {tree: view}});
         tree.rootOriginal = previous.rootOriginal;
@@ -233,17 +268,13 @@
         tree.rootMidpoint = previous.rootMidpoint;
         tree.rowHeight = previous.rowHeight;
         tree.msaScrollX = previous.msaScrollX;
+        // An unrooted drawing stays where it is; only its root marker moves.
+        if (treeShape() === 'unrooted') { tree.camera = previous.camera; }
         for (let node = 0; node < tree.count; node++) {
             const key = node === 0 ? 'root' : treeCladeBoundary(tree, node);
             if (node > 0 && tree.children[node].length && boundaries.has(key)) { tree.collapsed.add(node); }
-            const order = childOrders.get(key);
-            if (order && order.length === tree.children[node].length) {
-                const byOrigin = new Map(tree.children[node].map(child => [tree.rootOrigins[child], child]));
-                if (order.every(origin => byOrigin.has(origin))) {
-                    tree.childOrder.set(node, order.map(origin => byOrigin.get(origin)));
-                }
-            }
         }
+        tree.childOrder = treeRemappedChildOrders(previous, tree);
         if (previous.pendingFrame !== null) { cancelAnimationFrame(previous.pendingFrame); }
         state.bundle.views.tree = view;
         state.tree = tree;
@@ -295,12 +326,11 @@
     function restoreTreeRootingState(value) {
         if (!value || !Object.hasOwn(value, 'location')) { throw new Error('Malformed saved rooting state.'); }
         validateRootingTopology(value.original, state.bundle.nodes.length);
-        const result = treeRootedTopology(value.original, value.location);
-        for (const key of ['parent', 'length', 'label', 'support', 'leaf_nodes']) {
-            if (JSON.stringify(result.view[key]) !== JSON.stringify(state.tree.view[key])) {
-                throw new Error('Saved rooting state does not match this tree.');
-            }
-        }
+        const matches = result => ['parent', 'length', 'label', 'support', 'leaf_nodes'].every(key =>
+            JSON.stringify(result.view[key]) === JSON.stringify(state.tree.view[key]));
+        let result = treeRootedTopology(value.original, value.location);
+        if (!matches(result)) { result = treeRootedTopology(value.original, value.location, true); }
+        if (!matches(result)) { throw new Error('Saved rooting state does not match this tree.'); }
         state.tree.rootOriginal = treeTopology(value.original);
         state.tree.rootLocation = value.location === null ? null : {...value.location};
         state.tree.rootOrigins = result.origins;

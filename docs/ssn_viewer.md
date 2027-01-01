@@ -4,7 +4,8 @@
 
 A guide to using the interactive viewer with the similarity networks `domainator build_ssn`
 writes. The Domainator Viewer also opens the trees `domainator build_tree` writes and the
-projections `domainator build_projection` writes; this guide covers networks, and the table,
+projections `domainator build_projection` writes, and it can [open tree files, alignments and
+annotation tables](#opening-trees-alignments-and-tables) directly; this guide covers networks, and the table,
 colors, presets and sessions work the same way for the other two. For the on-disk `.dvb`
 bundle schema see [File Formats](file_formats.md#domainator-viewer-bundles-dvb); for the
 scriptable, read-only companion see `domainator ssn_navigator` in the
@@ -13,6 +14,7 @@ scriptable, read-only companion see `domainator ssn_navigator` in the
 - [What it is](#what-it-is)
 - [Building a viewer](#building-a-viewer)
 - [Opening a viewer](#opening-a-viewer)
+- [Opening trees, alignments and tables](#opening-trees-alignments-and-tables)
 - [The threshold: Cluster Splits vs Threshold](#the-threshold-cluster-splits-vs-threshold)
 - [The network canvas](#the-network-canvas)
 - [Selecting nodes](#selecting-nodes)
@@ -91,14 +93,51 @@ a **viewer control**, not something the bundle is built with. See
 - A page from `build_ssn --html_out` (or `domainator viewer -i`) loads its network on open.
   Nothing else to do.
 - An empty page from `domainator viewer`, or one where you want a different network, has a
-  file picker at the top. It accepts `.dvb` bundles, gzipped or plain JSON, saved sessions,
-  and the `.dsnv` network bundles of earlier Domainator versions.
+  file picker at the top, and files can be dropped anywhere on the page. It accepts `.dvb`
+  bundles, gzipped or plain JSON, saved sessions, the `.dsnv` network bundles of earlier
+  Domainator versions, and the [files below](#opening-trees-alignments-and-tables).
 - A **saved session** is just a bundle with an extra `app_state` section, so you open it
   exactly the same way and the UI state comes back with it.
 
 If a bundle was written by a newer version of Domainator than the page, the page loads it
 anyway and says so in the status line — refusing a file it can very likely still draw is
 the worse failure.
+
+## Opening trees, alignments and tables
+
+Any viewer page also opens these files, with no command to run first. What a file is comes from
+its contents, not its name, and any of them can be gzipped.
+
+| File | Formats | What it does |
+| --- | --- | --- |
+| **Tree** | Newick (also with NHX or BEAST/FigTree comments), NEXUS, phyloXML, NeXML | Replaces what is open, as a bundle does. Save a session first to keep unsaved edits. |
+| **Alignment** | Aligned FASTA, A2M/A3M, Clustal, Stockholm, PHYLIP (interleaved or sequential), NEXUS | Goes beside the open tree, in place of any alignment it has. |
+| **Annotation table** | Tab-separated, CSV | Adds metadata columns to the open tree, network or projection. |
+
+Choose or drop several files to open them together, for example a tree with its alignment and a
+table. If any of them cannot be read, nothing changes. The status line says how many names
+matched and what was left out. **Save session** keeps it all in one `.dvb` file.
+
+**Names** in an alignment or a table are matched to the leaves (or nodes) exactly. Names still
+unmatched are then compared with every character other than letters and digits treated as the
+same, since tree programs replace such characters (`sp|P1|X` and `sp_P1_X`), and a match is used
+only if it is the only one. A FASTA sequence can go by its whole header or its first word.
+
+**Trees** follow the rules of `build_tree --newick`: numeric internal labels are support values, a
+tree with no branch lengths gets length 1 for every branch, and every leaf needs a different name.
+Support is also read from comments (`[98]`, NHX `B`, BEAST `posterior`) and phyloXML
+confidences. Other annotations of the leaves, such as an NHX species or a phyloXML taxonomy,
+become metadata columns; those of internal nodes are not kept. Only the first tree in a file is
+opened. A NEXUS file's own sequence matrix is shown as the alignment.
+
+**Alignments** with sequences that are not leaves, or leaves with no sequence, still open. The
+insertions in an A3M file are left out, since they are not aligned.
+
+**Tables** have a header and the names in the first column, as for `--metadata`, and their columns
+get the same types. If no name in the first column matches, the column with the most matches is
+used instead. If the table has a column the metadata already has, its values replace the
+existing ones for the nodes it lists, and other nodes keep theirs. The viewer asks first if that
+would change any value. To leave a column alone, rename it in the table.
 
 ## The threshold: Cluster Splits vs Threshold
 
@@ -273,7 +312,8 @@ by default and are stored in saved sessions.
 
 The **first node configuration** supplies tree branch colors: a branch inherits a color
 only when all leaves below it share that color. Reordering the first configuration
-therefore changes branch colors. Hiding that configuration's glyph does not disable
+therefore changes branch colors. (In an [unrooted tree](#tree-layouts) it is the leaves on
+either side of the branch.) Hiding that configuration's glyph does not disable
 its branch colors or color bar. With **Color tree** off, or no node configurations,
 branches are neutral.
 Collapsed clades keep their structural wedge and, when text labels are enabled, their
@@ -590,6 +630,16 @@ clades evenly (equal daylight)** turns the clades around each internal node unti
 between them are equal. It is slower, so it is available up to 1,000 visible tips; collapsing
 clades can bring a larger tree under that.
 
+The circle on an unrooted tree marks its **root**. The drawing does not depend on where that
+is: [rerooting](#rooting-trees) moves the marker, and the support values of the branches between
+the old root and the new one to those branches' other ends, and nothing else. A branch takes a
+color, or is highlighted as selected, when all the leaves on either side of it share the color
+or are selected. The root still decides what
+**Cut tree at** measures from, and which side of a branch a click selects or a double-click
+collapses, which is the side away from the root. **Show root marker** hides the marker.
+**Ladderize** orders the branches around each node of an unrooted tree by the number of leaves
+they lead to, wherever the root is.
+
 In the circular and unrooted layouts:
 
 - Wheel zooms about the pointer and dragging pans. **Reset view** fits the tree to the
@@ -604,8 +654,7 @@ In the circular and unrooted layouts:
 - Color bars become rings around a circular tree. Around an unrooted tree they follow its
   outline, with a faint line from each leaf to its place on the bars.
 - **Cut tree at** draws a dashed circle on a circular tree. On an unrooted tree it draws a
-  tick across each branch it cuts, and marks the root it is measured from with a small circle.
-  The clusters are the same in every layout.
+  tick across each branch it cuts. The clusters are the same in every layout.
 
 The layout and the zoom are saved in sessions.
 
@@ -635,8 +684,8 @@ they cannot become extra leaves; root-only annotations remain recoverable in the
 original-root snapshot rather than being reassigned.
 
 The root-relative **Cut tree at** slider resets to its left endpoint (0, with the
-cut line hidden), and vertical scroll returns to the top; a circular or unrooted tree is
-fitted to the canvas again. The tree layout, row height, alignment column width, and other display settings
+cut line hidden), and vertical scroll returns to the top; a circular tree is
+fitted to the canvas again, and an unrooted one does not move. The tree layout, row height, alignment column width, and other display settings
 are kept. Previously filled metadata columns are not rewritten; fill cluster
 numbers again if you want a column for a new cut.
 
@@ -653,8 +702,10 @@ Manual child order overrides ladderization at that node only; **Ladderize** rema
 enabled and still applies inside its subtrees. The alignment rows move with their
 leaves. Swaps do not change branch lengths, annotations, cluster assignments, or
 the selection, and are included in Newick and image exports and saved sessions.
-Rerooting retains manual order where the same clade and child subtrees survive;
-orders that no longer apply are cleared and reported.
+Rerooting keeps the order of the branches around every node, manual order included, so
+leaves keep their order around the tree and only where it starts changes (unless **Ladderize**
+is on, in the rectangular and circular layouts). A manual order at a root that is no longer a
+branching point is cleared and reported.
 
 The **Cut tree at** slider shows its dashed marker only at interior positions,
 both on screen and in PNG/SVG exports. Either endpoint hides the marker. The
@@ -798,11 +849,12 @@ canvas gestures in [Selecting nodes](#selecting-nodes) are the other half of thi
   smallest impact there is, so they are the first thing the cap drops — which is why the
   left end of a large network's axis can look empty. It is not: it is a region where only
   1-3 nodes move at a time.
-- **Node ids must match** between the matrix labels and the first column of each
-  `--metadata` TSV. Unmatched metadata rows are dropped, and nodes with no metadata row get
+- **Node ids must match** exactly between the matrix labels and the first column of each
+  `--metadata` TSV (tables [opened in the viewer](#opening-trees-alignments-and-tables) are
+  matched less strictly). Unmatched metadata rows are dropped, and nodes with no metadata row get
   empty cells.
-- **Metadata column types are text, integer or float.** Types are inferred at build time;
-  a column added in the viewer is Text or Number.
+- **Metadata column types are text, integer or float.** Types are inferred at build time, or
+  when a table is opened; a column added by hand in the viewer is Text or Number.
 - **`Label by` labels are capped, not zoom-gated.** At most 250 per-node labels are drawn
   at once, and only beside dots large enough to see, so they fill in as you zoom into a
   region rather than all at once.

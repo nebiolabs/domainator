@@ -277,3 +277,45 @@ def test_svg_arcs_go_the_way_a_canvas_draws_them(tmp_path, start, end, anticlock
     assert {flag for flag, _, _ in arcs} == {"0" if anticlockwise else "1"}
     turned = sum((after - before + math.pi) % (2 * math.pi) - math.pi for before, after in zip(angles, angles[1:]))
     assert turned == pytest.approx(sweep, abs=0.01)
+
+
+# ---- Rerooting ----
+
+_REROOT = """
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const elements = {
+    'tree-layout': {value: input.mode}, 'tree-shape': {value: 'unrooted'},
+    'tree-ladderize': {checked: input.ladderize}, 'tree-daylight': {checked: input.daylight},
+};
+const document = {getElementById: id => elements[id]};
+const state = {tree: createTreeState({views: {tree: input.view}})};
+const places = () => {
+    treeComputeLayout();
+    const {radial} = state.tree.layout;
+    return state.tree.view.leaf_nodes.map(node => [radial.px[node], radial.py[node]]);
+};
+const first = state.tree;
+const results = [places()];
+const locations = input.view.parent.slice(1).map((_, i) => treeSelectionRootLocation(first, i + 1));
+locations.push(...input.view.parent.map((_, node) => node).filter(node => node > 0 && first.children[node].length > 0).map(node => ({node})));
+for (const location of locations) {
+    const result = treeRootedTopology(first.rootOriginal, location);
+    state.tree = createTreeState({views: {tree: result.view}});
+    state.tree.rootOrigins = result.origins;
+    results.push(places());
+}
+process.stdout.write(JSON.stringify(results));
+"""
+
+
+@pytest.mark.parametrize("mode", ["phylogram", "cladogram"])
+@pytest.mark.parametrize("ladderize", [False, True])
+@pytest.mark.parametrize("daylight", [False, True])
+@pytest.mark.parametrize("name", ["nested", "multifurcating", "balanced", "caterpillar"])
+def test_an_unrooted_drawing_is_the_same_from_every_root(tmp_path, name, daylight, ladderize, mode):
+    results = _node(tmp_path, ["views/tree/tree.js", "views/tree/radial_layout.js", "views/tree/rooting.js"], _REROOT,
+                    {"view": TREES[name], "daylight": daylight, "ladderize": ladderize, "mode": mode})
+    first = [value for place in results[0] for value in place]
+    assert len(results) > len(TREES[name]["leaf_nodes"])
+    for other in results[1:]:
+        assert [value for place in other for value in place] == pytest.approx(first, abs=1e-7)

@@ -13,6 +13,19 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   exports work in all three; the alignment is shown beside rectangular trees only. See
   [Tree layouts](docs/ssn_viewer.md#tree-layouts). Older viewers open sessions saved with
   these layouts as rectangular trees, and report the settings they skip.
+- The Domainator Viewer opens tree files (Newick, NEXUS, phyloXML, NeXML) directly, and adds
+  alignments (FASTA, A2M/A3M, Clustal, Stockholm, PHYLIP, NEXUS) to an open tree and annotation
+  tables (tab-separated, CSV) to an open tree, network or projection. Choose the files in the
+  file picker or drop them on the page. See
+  [Opening trees, alignments and tables](docs/ssn_viewer.md#opening-trees-alignments-and-tables).
+
+### Changed
+- Rerooting a tree in the Domainator Viewer keeps the order of the branches around every node,
+  so leaves keep their order around the tree, and manual child orders survive. An unrooted
+  tree's drawing does not change at all when it is rerooted; only its root marker moves.
+  Sessions of trees rerooted in earlier versions still open. Earlier versions open sessions of
+  trees rerooted in this one as they were saved, but may not be able to restore the original
+  root.
 
 ### Fixed
 - `domainate` and `domain_search` no longer annotate a nucleotide (nhmmer) hit twice on a

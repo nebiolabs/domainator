@@ -16,7 +16,9 @@
             <button id="rename-network" type="button" class="title-edit" disabled aria-label="Rename" title="Rename. The name appears in the heading and the browser tab, is stored in the bundle, and names every file saved from here. You can also double-click the heading.">&#9998;</button>
         </div>
         <div class="loader">
-            <input id="bundle-file" type="file" accept=".dvb,.dsnv,.ssnv,.gz,.json,.ssnview" />
+            <!-- No accept list: tree programs use many extensions, and files are told apart by their contents. -->
+            <input id="bundle-file" type="file" multiple aria-describedby="bundle-file-note" />
+            <div id="bundle-file-note" class="note" title="A bundle or a tree replaces what is open; an alignment or a table is added to it. Trees: Newick, NEXUS, phyloXML, NeXML. Alignments: FASTA, Clustal, Stockholm, PHYLIP, NEXUS. Tables: tab-separated or CSV, with the nodes' names in the first column. Any of them can be gzipped.">Open or drop bundles, trees, alignments and annotation tables, one or several at once.</div>
             <div id="bundle-status" class="status">No bundle loaded.</div>
             <div id="browser-warning" class="status"></div>
         </div>
@@ -213,6 +215,10 @@
                     <div id="tree-daylight-control" class="control checkbox tree-unrooted-only" data-view="tree" hidden>
                         <input id="tree-daylight" type="checkbox" />
                         <label for="tree-daylight">Spread clades evenly (equal daylight)</label>
+                    </div>
+                    <div class="control checkbox tree-unrooted-only" data-view="tree" hidden title="A circle where the root is. Rerooting moves it; the cut is measured from it, and clicking a branch selects the side away from it.">
+                        <input id="tree-show-root" type="checkbox" checked />
+                        <label for="tree-show-root">Show root marker</label>
                     </div>
                     <div class="control" data-view="tree">
                         <label for="tree-layout">Branch lengths</label>

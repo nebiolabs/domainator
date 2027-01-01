@@ -41,72 +41,136 @@
         return 2 * Math.PI * (row + 0.5) / layout.rowNode.length - Math.PI / 2;
     }
 
-    // The length an unrooted tree draws the branch above `node` with: its own, or in a cladogram
-    // 1. A root with two children is a point on one branch, not a node of the unrooted tree, so
-    // there its two halves together are 1.
-    function treeUnrootedLength(tree, layout, node, cladogram) {
-        const parent = tree.view.parent[node];
-        if (!cladogram) {
-            return layout.x[node] - layout.x[parent];
+    // Ladderizes without regard to where the root is: the branches around each node go from the
+    // one that leads to the fewest leaves to the one that leads to the most, the branch to its
+    // parent among them. Ties go by the original tree's nodes, which rerooting does not renumber.
+    function treeLadderizeUnrooted(tree, displayChildren) {
+        for (let node = 0; node < tree.count; node++) {
+            if (displayChildren[node].length === 0) { continue; }
+            const neighbors = displayChildren[node].map(child => ({
+                child, leaves: tree.leafCount[child], origin: treeNeighborOrigin(tree, node, child),
+            }));
+            if (node > 0) {
+                neighbors.push({
+                    child: null, leaves: tree.leafCount[0] - tree.leafCount[node],
+                    origin: treeNeighborOrigin(tree, node, tree.view.parent[node]),
+                });
+            }
+            neighbors.sort((left, right) => left.leaves - right.leaves || left.origin - right.origin);
+            const first = neighbors.findIndex(neighbor => neighbor.child === null) + 1;
+            displayChildren[node] = neighbors.map((_, i) => neighbors[(first + i) % neighbors.length].child)
+                .filter(child => child !== null);
         }
-        return parent === 0 && layout.displayChildren[0].length === 2 ? 0.5 : 1;
+    }
+
+    // The visible tree walked from a tip instead of from its root, so that an unrooted drawing
+    // is the same wherever the root is. The tip is the one with the bundle's first leaf. Returns
+    // arrays over the tree's nodes: `up`, the node each is reached from (-1 for the tip), `down`,
+    // the nodes reached from it, in order around it; and `walk`, the nodes in the order they are
+    // reached, in which everything beyond a node is the run from place[node] up to end[node].
+    function treeWalkFromTip(tree, layout) {
+        const {visibleOrder, displayChildren} = layout;
+        const isTip = node => displayChildren[node].length === 0 || tree.collapsed.has(node);
+        const visible = new Uint8Array(tree.count);
+        visibleOrder.forEach(node => { visible[node] = 1; });
+        let start = tree.view.leaf_nodes[0];
+        while (!visible[start]) { start = tree.view.parent[start]; }
+        const up = new Int32Array(tree.count).fill(-1);
+        const down = new Array(tree.count).fill(null);
+        const place = new Int32Array(tree.count).fill(-1);
+        const end = new Int32Array(tree.count);
+        const walk = [];
+        const stack = [start];
+        while (stack.length > 0) {
+            const node = stack.pop();
+            place[node] = walk.length;
+            walk.push(node);
+            const neighbors = node > 0 ? [tree.view.parent[node]] : [];
+            if (!isTip(node)) { neighbors.push(...displayChildren[node]); }
+            const first = neighbors.indexOf(up[node]) + 1;
+            down[node] = neighbors.map((_, i) => neighbors[(first + i) % neighbors.length]).filter(other => other !== up[node]);
+            for (let i = down[node].length - 1; i >= 0; i--) {
+                up[down[node][i]] = node;
+                stack.push(down[node][i]);
+            }
+        }
+        for (let i = walk.length - 1; i >= 0; i--) {
+            const node = walk[i];
+            end[node] = down[node].length > 0 ? end[down[node][down[node].length - 1]] : i + 1;
+        }
+        return {walk, up, down, place, end, isTip};
+    }
+
+    // The length each branch of an unrooted tree is drawn with, held by the node it is walked
+    // to: its own, or in a cladogram 1. A node with only two branches, such as a root placed on a
+    // branch, is a point along one, so there the pieces together are 1.
+    function treeUnrootedLengths(tree, layout, {walk, up, down, isTip}, cladogram) {
+        const length = new Float64Array(tree.count);
+        const piece = new Int32Array(tree.count);
+        const pieces = new Int32Array(tree.count);
+        walk.slice(1).forEach(node => {
+            const from = up[node];
+            if (!cladogram) {
+                length[node] = Math.abs(layout.x[node] - layout.x[from]);
+                return;
+            }
+            piece[node] = up[from] >= 0 && !isTip(from) && down[from].length === 1 ? piece[from] : node;
+            pieces[piece[node]]++;
+        });
+        if (cladogram) {
+            walk.slice(1).forEach(node => { length[node] = 1 / pieces[piece[node]]; });
+        }
+        return length;
     }
 
     function treeUnrootedLayout(tree, layout, cladogram, daylight) {
-        const {visibleOrder, displayChildren} = layout;
-        const order = {
-            place: new Int32Array(tree.count).fill(-1),
-            end: new Int32Array(tree.count),
-        };
-        const tips = new Int32Array(tree.count);
-        const isTip = node => displayChildren[node].length === 0 || tree.collapsed.has(node);
-        visibleOrder.forEach((node, i) => { order.place[node] = i; });
-        for (let i = visibleOrder.length - 1; i >= 0; i--) {
-            const node = visibleOrder[i];
-            if (isTip(node)) {
-                tips[node] = 1;
-                order.end[node] = i + 1;
-            } else {
-                displayChildren[node].forEach(child => { tips[node] += tips[child]; });
-                order.end[node] = order.end[displayChildren[node][displayChildren[node].length - 1]];
-            }
-        }
+        const {visibleOrder, rowNode} = layout;
+        const order = treeWalkFromTip(tree, layout);
+        const {walk, up, down, isTip} = order;
+        const length = treeUnrootedLengths(tree, layout, order, cladogram);
 
-        // Equal angle: each clade gets a share of the circle in proportion to its tips, and its
-        // branch runs down the middle of that share. Every clade stays in its own sector, so no
-        // two branches cross.
-        const angle = new Float64Array(tree.count).fill(NaN);
+        // Equal angle: everything beyond a branch gets a share of the circle in proportion to
+        // its tips, and the branch runs down the middle of that share. Each keeps to its own
+        // sector, so no two branches cross. `heading` is the direction a branch is walked in.
+        // The first tip's sector is the first one clockwise from the top.
+        const heading = new Float64Array(tree.count);
         const sectorStart = new Float64Array(tree.count);
-        sectorStart[0] = -Math.PI / 2;
-        angle[0] = -Math.PI / 2;
-        visibleOrder.forEach(node => {
-            if (isTip(node)) { return; }
+        const tips = new Int32Array(tree.count);
+        for (let i = walk.length - 1; i >= 0; i--) {
+            if (isTip(walk[i])) { tips[walk[i]] = 1; }
+            if (i > 0) { down[walk[i]].forEach(node => { tips[walk[i]] += tips[node]; }); }
+        }
+        const slot = 2 * Math.PI / rowNode.length;
+        sectorStart[walk[0]] = slot - Math.PI / 2;
+        heading[walk[0]] = slot / 2 + Math.PI / 2;
+        walk.forEach(node => {
             let start = sectorStart[node];
-            displayChildren[node].forEach(child => {
-                const sector = 2 * Math.PI * tips[child] / tips[0];
-                sectorStart[child] = start;
-                angle[child] = start + sector / 2;
-                start += sector;
+            down[node].forEach(next => {
+                sectorStart[next] = start;
+                heading[next] = start + slot * tips[next] / 2;
+                start += slot * tips[next];
             });
         });
 
-        const length = new Float64Array(tree.count);
-        visibleOrder.forEach(node => {
-            if (node > 0) { length[node] = treeUnrootedLength(tree, layout, node, cladogram); }
-        });
         const px = new Float64Array(tree.count).fill(NaN);
         const py = new Float64Array(tree.count).fill(NaN);
-        const place = () => visibleOrder.forEach(node => {
-            const parent = tree.view.parent[node];
-            px[node] = node === 0 ? 0 : px[parent] + length[node] * Math.cos(angle[node]);
-            py[node] = node === 0 ? 0 : py[parent] + length[node] * Math.sin(angle[node]);
+        const place = () => walk.forEach((node, i) => {
+            px[node] = i === 0 ? 0 : px[up[node]] + length[node] * Math.cos(heading[node]);
+            py[node] = i === 0 ? 0 : py[up[node]] + length[node] * Math.sin(heading[node]);
         });
         place();
-        if (daylight && tips[0] <= TREE_DAYLIGHT_MAX_TIPS) {
-            treeSpreadDaylight(tree, layout, order, isTip, px, py, angle);
-            // Placed again from the angles, so that rounding cannot change a branch's length.
+        if (daylight && rowNode.length <= TREE_DAYLIGHT_MAX_TIPS) {
+            treeSpreadDaylight(order, px, py, heading);
+            // Placed again from the directions, so that rounding cannot change a branch's length.
             place();
         }
+        // The direction of each node's branch from its parent, whichever way it was walked.
+        const angle = new Float64Array(tree.count).fill(NaN);
+        angle[0] = -Math.PI / 2;
+        visibleOrder.slice(1).forEach(node => {
+            const parent = tree.view.parent[node];
+            angle[node] = up[node] === parent ? heading[node] : heading[parent] + Math.PI;
+        });
 
         // Center the tree, and scale its longer side to 2. A collapsed clade reaches to the end
         // of its wedge.
@@ -136,78 +200,70 @@
     }
 
     // Equal daylight: standing at each internal node, turns the clades around it until the gaps
-    // between them are equal. `order` gives each node's place in visibleOrder and the place
-    // after its clade's last node, so a clade is a run of visibleOrder.
-    function treeSpreadDaylight(tree, layout, order, isTip, px, py, angle) {
-        const {visibleOrder, displayChildren} = layout;
-        const parentOf = tree.view.parent;
+    // between them are equal. `order` is treeWalkFromTip's.
+    function treeSpreadDaylight({walk, up, down, place, end}, px, py, heading) {
         // How far each node is turned from the direction of its branch at the center node,
         // followed along the tree so that a clade can wrap past half a turn.
-        const turned = new Float64Array(tree.count);
-        const heading = new Float64Array(tree.count);
+        const turned = new Float64Array(px.length);
+        const seen = new Float64Array(px.length);
         let arc = null;
         const look = (center, node, from) => {
             const dx = px[node] - px[center];
             const dy = py[node] - py[center];
             // A node on top of the center is seen where the node before it was.
-            heading[node] = dx === 0 && dy === 0 ? heading[from] : Math.atan2(dy, dx);
-            turned[node] = turned[from] + treeWrapAngle(heading[node] - heading[from]);
+            seen[node] = dx === 0 && dy === 0 ? seen[from] : Math.atan2(dy, dx);
+            turned[node] = turned[from] + treeWrapAngle(seen[node] - seen[from]);
             arc.low = Math.min(arc.low, turned[node]);
             arc.high = Math.max(arc.high, turned[node]);
         };
         const begin = (node, direction) => {
-            heading[node] = direction;
+            seen[node] = direction;
             turned[node] = 0;
             arc = {direction, low: 0, high: 0};
             return arc;
         };
-        const centers = visibleOrder.filter(node => !isTip(node) && displayChildren[node].length + (node > 0 ? 1 : 0) >= 3);
+        const centers = walk.filter((node, i) => i > 0 && down[node].length >= 2);
         for (let sweep = 0; sweep < TREE_DAYLIGHT_SWEEPS; sweep++) {
             let farthest = 0;
             for (const center of centers) {
-                const arcs = [];
-                if (center > 0) {
-                    // Everything not below the center, seen through its parent: the ancestors
-                    // first, then the rest, whose parents all come before them.
-                    begin(parentOf[center], angle[center] + Math.PI);
-                    for (let node = parentOf[center]; node > 0; node = parentOf[node]) {
-                        look(center, parentOf[node], node);
-                    }
-                    const ancestorEnd = order.place[center];
-                    const ancestors = new Set();
-                    for (let node = parentOf[center]; node >= 0; node = parentOf[node]) { ancestors.add(node); }
-                    for (let i = 0; i < visibleOrder.length; i++) {
-                        if (i === ancestorEnd) {
-                            i = order.end[center] - 1;
-                        } else if (!ancestors.has(visibleOrder[i])) {
-                            look(center, visibleOrder[i], parentOf[visibleOrder[i]]);
-                        }
-                    }
-                    arcs.push({...arc, child: null});
+                // Everything on the near side of the center, seen through the node before it:
+                // the way back to the start first, then the rest, which is walked to from there.
+                begin(up[center], heading[center] + Math.PI);
+                const back = new Set([up[center]]);
+                for (let node = up[center]; up[node] >= 0; node = up[node]) {
+                    look(center, up[node], node);
+                    back.add(up[node]);
                 }
-                displayChildren[center].forEach(child => {
-                    begin(child, angle[child]);
-                    for (let i = order.place[child] + 1; i < order.end[child]; i++) {
-                        look(center, visibleOrder[i], parentOf[visibleOrder[i]]);
+                for (let i = 0; i < walk.length; i++) {
+                    if (i === place[center]) {
+                        i = end[center] - 1;
+                    } else if (!back.has(walk[i])) {
+                        look(center, walk[i], up[walk[i]]);
                     }
-                    arcs.push({...arc, child});
+                }
+                const arcs = [arc];
+                down[center].forEach(next => {
+                    begin(next, heading[next]);
+                    for (let i = place[next] + 1; i < end[next]; i++) { look(center, walk[i], up[walk[i]]); }
+                    arc.next = next;
+                    arcs.push(arc);
                 });
                 const daylight = (2 * Math.PI - arcs.reduce((sum, each) => sum + each.high - each.low, 0)) / arcs.length;
                 if (!(daylight > 0)) { continue; }
-                let next = arcs[0].direction + arcs[0].high + daylight;
-                arcs.slice(1).forEach(({child, direction, low, high}) => {
-                    const turn = treeWrapAngle(next - (direction + low));
-                    next += high - low + daylight;
+                let edge = arcs[0].direction + arcs[0].high + daylight;
+                arcs.slice(1).forEach(({next, direction, low, high}) => {
+                    const turn = treeWrapAngle(edge - (direction + low));
+                    edge += high - low + daylight;
                     farthest = Math.max(farthest, Math.abs(turn));
                     const cos = Math.cos(turn);
                     const sin = Math.sin(turn);
-                    for (let i = order.place[child]; i < order.end[child]; i++) {
-                        const node = visibleOrder[i];
+                    for (let i = place[next]; i < end[next]; i++) {
+                        const node = walk[i];
                         const dx = px[node] - px[center];
                         const dy = py[node] - py[center];
                         px[node] = px[center] + dx * cos - dy * sin;
                         py[node] = py[center] + dx * sin + dy * cos;
-                        angle[node] += turn;
+                        heading[node] += turn;
                     }
                 });
             }

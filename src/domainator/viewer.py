@@ -2,8 +2,9 @@
 
 The viewer is one self-contained HTML page that opens the network, tree and projection
 bundles (.dvb) that build_ssn, build_tree and build_projection write, and the sessions it
-saves itself. Without -i/--input the page opens bundles you choose in it; with one, it opens
-that bundle on load.
+saves itself. Without -i/--input the page opens files you choose in it; with one, it opens
+that bundle on load. Every page also opens tree files (such as Newick), and adds alignments and
+annotation tables to what is open.
 """
 
 import gzip

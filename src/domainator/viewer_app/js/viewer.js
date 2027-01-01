@@ -267,6 +267,8 @@
     }
 
 // @include common/bundle_io.js
+// @include common/open_files.js
+// @include common/table_files.js
 // @include common/controls.js
 // @include common/metadata.js
 // @include common/colors.js
@@ -294,7 +296,9 @@
 // @include views/tree/tree.js
 // @include views/tree/radial_layout.js
 // @include views/tree/rooting.js
+// @include views/tree/tree_files.js
 // @include views/tree/msa.js
+// @include views/tree/msa_files.js
 // @include views/tree/render.js
 // @include views/tree/radial.js
 // @include views/tree/controls.js
@@ -302,6 +306,7 @@
 // @include views/projection/projection.js
 // @include views/projection/view.js
 
+    setupFileOpening();
     setupSharedViewerControls();
     setupAppearanceControls();
     setupSsnViewControls();

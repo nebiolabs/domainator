@@ -77,11 +77,20 @@
         gap: 10px;
         align-items: flex-start;
         justify-content: center;
+        flex: 0 1 600px;
         min-width: 280px;
     }
     .loader input[type=file] {
         max-width: 100%;
         font: inherit;
+    }
+    .loader .note {
+        margin-top: 0;
+    }
+    /* While files are dragged over the page, which takes them anywhere on it. */
+    body.dropping-files .hero {
+        outline: 2px dashed var(--accent);
+        outline-offset: 4px;
     }
     .status {
         font-size: 0.96rem;

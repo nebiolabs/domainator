@@ -404,7 +404,7 @@
                 blob = await new Response(stream).blob();
                 extension = '.dvb';
             } else {
-                // decodeBundleFile falls back to plain JSON, so this still round-trips.
+                // the viewer opens plain JSON too, so this still round-trips.
                 blob = new Blob([bytes], {type: 'application/json'});
                 extension = '.json';
             }
