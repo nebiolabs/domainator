@@ -295,10 +295,12 @@
             (omittedAnnotations ? ' Root-only annotations are retained in the original-root snapshot, not reassigned.' : ''));
     }
 
-    function rerootTree(mode) {
+    // `node` is the clade to root on in 'selection' mode.
+    function rerootTree(mode, node = null) {
         if (!state.tree) { return; }
         try {
             const tree = state.tree;
+            const outgroup = node === null ? 'selection' : 'that ' + (treeIsLeaf(node) ? 'leaf' : 'clade');
             let location = null;
             if (mode !== 'original') {
                 const problem = treeRootingProblem(tree);
@@ -308,7 +310,7 @@
                     if (choice.reason) { throw new Error(choice.reason); }
                     location = choice.location;
                 } else {
-                    const node = treeSelectedClade(tree, state.selectedNodeIndices);
+                    node ??= treeSelectedClade(tree, state.selectedNodeIndices);
                     if (node === null) { throw new Error('Select exactly one complete clade or leaf, but not the entire tree.'); }
                     location = treeSelectionRootLocation(tree, node);
                 }
@@ -316,7 +318,7 @@
             if (location?.node === 0) { location = null; }
             const result = treeRootedTopology(tree.rootOriginal, location);
             installRootedTree(result, location, mode === 'original' ? 'Restored original root.' :
-                mode === 'midpoint' ? 'Rooted at midpoint.' : 'Rooted on selection as outgroup.');
+                mode === 'midpoint' ? 'Rooted at midpoint.' : 'Rooted on ' + outgroup + ' as outgroup.');
         } catch (error) {
             console.error(error);
             setStatus('Could not reroot tree: ' + error.message);

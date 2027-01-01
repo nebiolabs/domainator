@@ -103,6 +103,40 @@
         renderTreeView();
     }
 
+    function treeExpandAll() {
+        state.tree.collapsed.clear();
+        treeComputeLayout();
+        updateTreeCutLabel();
+        renderTreeView();
+    }
+
+    // What the right-click menu offers for the leaf or clade under the pointer, in either pane.
+    function treeMenuTargets(event) {
+        const tree = state.tree;
+        const point = treePanePoint(event.target, event);
+        const node = event.target.id === 'msa-canvas' ? msaHitTest(point) : treeHitTest(point);
+        if (node === null) { return []; }
+        const isLeaf = treeIsLeaf(node);
+        const noun = isLeaf ? 'leaf' : 'clade';
+        const collapsed = tree.collapsed.has(node);
+        const nodes = treeCladeLeaves(node);
+        const actions = [];
+        if (!isLeaf && node !== 0) {
+            actions.push({label: collapsed ? 'Expand clade' : 'Collapse clade', run: () => treeToggleCollapsed(node)});
+        }
+        if (tree.children[node].length > 1 && !collapsed) {
+            actions.push({label: 'Swap children', run: () => treeSwapChildren(node)});
+        }
+        if (node !== 0) {
+            actions.push({label: 'Root on this ' + noun, disabled: treeRootingProblem(tree) !== '', run: () => rerootTree('selection', node)});
+        }
+        const label = tree.view.label[node];
+        return [{
+            title: isLeaf ? nodeId(nodes[0]) : (label ? label + ': ' : '') + (node === 0 ? 'Whole tree, ' : 'Clade of ') + countLabel(nodes.length),
+            noun: node === 0 && !isLeaf ? 'whole tree' : noun, nodes, actions,
+        }];
+    }
+
     // Selects (or with `deselect`, deselects) the leaves of the rows a box spans. In the tree
     // pane the box must also reach a row's tip. In a circular or unrooted tree it is the tips
     // themselves that must be in the box.
@@ -271,6 +305,10 @@
         canvas.addEventListener('pointerup', release);
         canvas.addEventListener('pointercancel', release);
         canvas.addEventListener('pointerleave', hideViewTip);
+        // Ctrl-click opens the menu on a Mac, and is not also a click.
+        canvas.addEventListener('contextmenu', () => {
+            if (press && !press.moved) { press = null; }
+        });
         canvas.addEventListener('dblclick', event => {
             if (inTreePane && state.tree && state.tree.layout) {
                 const node = treeHitTest(treePanePoint(canvas, event));
@@ -383,8 +421,7 @@
             : 'Exchange the top and bottom child subtrees (the first and last around a circular or unrooted tree), preserving the order inside each subtree';
     }
 
-    function treeSwapChildren() {
-        const node = treeSwappableClade();
+    function treeSwapChildren(node = treeSwappableClade()) {
         if (node === null) {
             const message = 'Select exactly one complete internal clade with at least two child subtrees.';
             console.warn(message);
@@ -431,7 +468,7 @@
     }
 
     function setupTreeViewControls() {
-        document.getElementById('tree-swap-children').addEventListener('click', treeSwapChildren);
+        document.getElementById('tree-swap-children').addEventListener('click', () => treeSwapChildren());
         for (const mode of ['midpoint', 'selection', 'original']) {
             document.getElementById('tree-root-' + mode).addEventListener('click', () => rerootTree(mode));
         }
@@ -470,9 +507,7 @@
             renderTreeView();
         });
         document.getElementById('tree-expand-all').addEventListener('click', () => {
-            if (!state.tree) { return; }
-            state.tree.collapsed.clear();
-            relayout();
+            if (state.tree) { treeExpandAll(); }
         });
         document.getElementById('export-newick').addEventListener('click', () => {
             if (!state.tree) { return; }

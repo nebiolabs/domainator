@@ -39,7 +39,7 @@
         }, {passive: false});
 
         clusterCanvas.addEventListener('mousedown', event => {
-            if (!state.bundle) {
+            if (!state.bundle || event.button !== 0) {
                 return;
             }
             const point = canvasCoordinatesFromEvent(event);
@@ -50,6 +50,12 @@
                 state.dragState = {mode: 'pan', startX: point.x, startY: point.y, originOffsetX: state.viewTransform.offsetX, originOffsetY: state.viewTransform.offsetY, moved: false};
             }
             clusterCanvas.style.cursor = state.dragState.mode === 'select' ? 'crosshair' : 'grabbing';
+        });
+
+        // Ctrl-click opens the menu on a Mac, where the press also began a drag.
+        clusterCanvas.addEventListener('contextmenu', () => {
+            state.dragState = null;
+            state.selectionBox = null;
         });
 
         window.addEventListener('mousemove', event => {

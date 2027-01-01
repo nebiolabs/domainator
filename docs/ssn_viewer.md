@@ -395,7 +395,24 @@ without touching the graph selection.
 By query: see [Select by value](#select-by-value).
 
 **Clear selection** empties it; **Focus selection** centers the view on it, zooming out
-only if it does not already fit.
+only if it does not already fit. Both are also in the right-click menu.
+
+### The right-click menu
+
+Right-click the canvas of a network, a tree (or its alignment) or a projection for a menu of:
+
+- **Selection commands**: clear, focus or invert the selection, or select everything. Inverting
+  and selecting everything include nodes that are not drawn, such as those in clusters below the
+  minimum size.
+- **What is under the pointer**, if anything: a node and its cluster, a leaf, a clade, or a point.
+  Select or deselect it, select only it, or copy a single node's name. A clade can also be
+  collapsed or expanded, have its children swapped, or be rooted on, and a leaf can be rooted on,
+  without selecting it first.
+- **The view**: reset it or export it, as the buttons in View Settings do. A network's menu also
+  has **Save extraction…**, and a tree's has **Expand all clades** and **Restore original root** when
+  they apply.
+
+In Firefox, Shift + right-click opens the browser's own menu instead.
 
 ## Selection presets
 
@@ -815,7 +832,9 @@ open, exactly as it is for the bundle it came from.
 | `Enter` | Jump to threshold field | Snap to the nearest stop to what you typed |
 | `Enter` | Select by value fields | Add to selection |
 | `Enter` | Add / Set / Rename column fields | Apply |
-| `Escape` | Any dialog | Close it |
+| `Escape` | Any dialog or menu | Close it |
+| Right-click | Network, tree, alignment or projection | Open [the menu](#the-right-click-menu) |
+| `↑` / `↓` / `Home` / `End`, `Enter` | Right-click menu | Move between commands, run one |
 | `↑` / `↓` / `Home` / `End` | Chart glyph menu | Move between kinds |
 | `Enter` | Chart glyph menu | Open the highlighted kind |
 | Hover | Split chart | Readout for the merge or the moving-sum line under the pointer |

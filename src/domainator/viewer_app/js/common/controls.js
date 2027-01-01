@@ -68,11 +68,5 @@
             stepMetadataPage(1);
         });
         document.getElementById('zoom-level').addEventListener('change', changeZoomLevel);
-        document.getElementById('clear-selection').addEventListener('click', () => {
-            state.selectedNodeIndices = new Set();
-            resetMetadataPage();
-            clearMetadataRowSelection();
-            repaintNow();
-            updateMetadataTable();
-        });
+        document.getElementById('clear-selection').addEventListener('click', () => replaceSelection([]));
     }

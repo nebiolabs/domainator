@@ -211,6 +211,24 @@
             fitClusterViewToLayout();
             renderClusterView();
         },
+        nodeNouns: {one: 'node', many: 'nodes'},
+        menuTargets: event => {
+            const point = canvasCoordinatesFromEvent(event);
+            const targets = [];
+            const node = hitTestNodeAt(point.x, point.y);
+            if (node !== null) {
+                targets.push({title: nodeId(node), noun: 'node', nodes: [node], actions: []});
+            }
+            const item = hitTestComponentAt(point.x, point.y);
+            const members = item ? componentMembers(item.componentId) : [];
+            if (members.length > 1) {
+                targets.push({title: 'Cluster of ' + countLabel(members.length), noun: 'cluster', nodes: members, actions: []});
+            }
+            return targets;
+        },
+        menuActions: () => [
+            {label: 'Save extraction…', disabled: state.selectedNodeIndices.size === 0, run: saveExtractionFile},
+        ],
         updateSelectionControls: selectedCount => {
             document.getElementById('focus-selection').disabled = selectedCount === 0;
             document.getElementById('save-extraction').disabled = !state.bundle || selectedCount === 0;

@@ -1184,29 +1184,6 @@
         }
     }
 
-    function moveColumnChartMenuFocus(delta) {
-        const menu = columnChartMenuElement();
-        if (!menu || menu.hidden) {
-            return;
-        }
-        const items = Array.from(menu.querySelectorAll('button'));
-        if (items.length === 0) {
-            return;
-        }
-        const current = items.indexOf(document.activeElement);
-        let next;
-        if (delta === 'first') {
-            next = 0;
-        } else if (delta === 'last') {
-            next = items.length - 1;
-        } else {
-            next = ((current < 0 ? 0 : current) + delta + items.length) % items.length;
-        }
-        // preventScroll for the same reason openColumnChartMenu uses it: a
-        // scroll here would move the anchor and close the menu mid-navigation.
-        items[next].focus({preventScroll: true});
-    }
-
     // ---- Dialog ----
 
     function columnChartIsOpen() {
@@ -1414,13 +1391,9 @@
                     }
                     return;
                 }
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
-                    || event.key === 'Home' || event.key === 'End') {
+                if (Object.hasOwn(MENU_FOCUS_KEYS, event.key)) {
                     event.preventDefault();
-                    moveColumnChartMenuFocus(
-                        event.key === 'ArrowDown' ? 1
-                            : (event.key === 'ArrowUp' ? -1 : (event.key === 'Home' ? 'first' : 'last'))
-                    );
+                    moveMenuFocus(menu, MENU_FOCUS_KEYS[event.key]);
                 }
                 return;
             }

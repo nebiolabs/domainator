@@ -188,6 +188,7 @@
             throw new Error('No view for this bundle\'s ' + Object.keys(bundle.views).join(', ') + ' view');
         }
         const view = VIEWS[viewName];
+        closeViewMenu();
         state.bundleVersionWarning = versionWarning;
         state.activeViewName = viewName;
         document.body.dataset.activeView = viewName;
@@ -278,6 +279,7 @@
 // @include common/metadata_table.js
 // @include common/export.js
 // @include common/canvas_view.js
+// @include common/view_menu.js
 // @include views/ssn/slider.js
 // @include views/ssn/layouts.js
 // @include views/ssn/split_chart.js
@@ -308,6 +310,7 @@
 
     setupFileOpening();
     setupSharedViewerControls();
+    setupViewMenu();
     setupAppearanceControls();
     setupSsnViewControls();
     setupTreeViewControls();

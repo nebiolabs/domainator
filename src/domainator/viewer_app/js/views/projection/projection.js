@@ -500,6 +500,10 @@
         canvas.addEventListener('pointerup', release);
         canvas.addEventListener('pointercancel', release);
         canvas.addEventListener('pointerleave', hideViewTip);
+        // Ctrl-click opens the menu on a Mac, and is not also a click.
+        canvas.addEventListener('contextmenu', () => {
+            if (press && !press.moved) { press = null; }
+        });
         canvas.addEventListener('wheel', event => {
             if (!state.projection) {
                 return;

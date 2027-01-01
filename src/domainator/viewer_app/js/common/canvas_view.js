@@ -87,6 +87,7 @@
 
     // The tooltip a view shows beside the pointer.
     function showViewTip(event, text) {
+        if (viewMenuIsOpen()) { return; }
         const tip = document.getElementById('view-tip');
         tip.textContent = text;
         tip.hidden = false;

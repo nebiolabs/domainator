@@ -162,6 +162,12 @@
         exportSvg: exportTreeSVG,
         focusSelection: treeFocusSelection,
         resetView: treeResetView,
+        nodeNouns: {one: 'leaf', many: 'leaves'},
+        menuTargets: treeMenuTargets,
+        menuActions: () => [
+            ...(state.tree.collapsed.size > 0 ? [{label: 'Expand all clades', run: treeExpandAll}] : []),
+            ...(state.tree.rootLocation !== null ? [{label: 'Restore original root', run: () => rerootTree('original')}] : []),
+        ],
         updateSelectionControls: selectedCount => {
             document.getElementById('focus-selection').disabled = selectedCount === 0;
             updateTreeRootControls();

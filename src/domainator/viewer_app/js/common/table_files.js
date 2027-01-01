@@ -120,7 +120,7 @@
             throw new Error('an annotation table describes what is open, so open a tree or a bundle first, or choose both together');
         }
         const ids = viewerNodeIds();
-        const noun = state.activeViewName === 'tree' ? 'leaves' : 'nodes';
+        const noun = activeView().nodeNouns.many;
         // Without a header, the first row is one of the nodes.
         if (table.rows.length === 0 || ids.some(id => String(id) === table.header[0])) {
             table = {header: table.header.map(() => ''), rows: [table.header, ...table.rows]};

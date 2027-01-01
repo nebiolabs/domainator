@@ -18,6 +18,10 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   tables (tab-separated, CSV) to an open tree, network or projection. Choose the files in the
   file picker or drop them on the page. See
   [Opening trees, alignments and tables](docs/ssn_viewer.md#opening-trees-alignments-and-tables).
+- Right-clicking a network, tree, alignment or projection in the Domainator Viewer opens a menu
+  that clears, inverts or focuses the selection, acts on the node, cluster, leaf, clade or point
+  under the pointer, and resets or exports the view. See
+  [The right-click menu](docs/ssn_viewer.md#the-right-click-menu).
 
 ### Changed
 - Rerooting a tree in the Domainator Viewer keeps the order of the branches around every node,
@@ -28,6 +32,7 @@ Domainator follows [Semantic Versioning](https://semver.org/): what stays stable
   root.
 
 ### Fixed
+- Pressing the right mouse button on a network in the Domainator Viewer no longer starts a pan.
 - `domainate` and `domain_search` no longer annotate a nucleotide (nhmmer) hit twice on a
   target longer than one nhmmer window (262,144 residues). nhmmer searches such a target in
   overlapping windows, so a hit across a window boundary is also found cut short at the

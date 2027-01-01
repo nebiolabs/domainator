@@ -812,7 +812,7 @@
         height: 11px;
         fill: currentColor;
     }
-    /* Anchored in viewport coordinates by openColumnChartMenu. Above the
+    /* Placed in viewport coordinates by openColumnChartMenu and openViewMenu. Above the
        sticky thead (z-index 1) and the modal overlays (1000). */
     .cc-menu {
         position: fixed;
@@ -843,6 +843,35 @@
         background: rgba(200, 85, 61, 0.10);
         color: #7b2f22;
         outline: none;
+    }
+    .cc-menu button:disabled {
+        background: transparent;
+        color: var(--muted);
+        opacity: 0.55;
+        cursor: default;
+    }
+    #view-menu {
+        max-width: 340px;
+        max-height: calc(100vh - 16px);
+        overflow-y: auto;
+        outline: none;
+    }
+    #view-menu button {
+        padding: 5px 10px;
+    }
+    .menu-section + .menu-section {
+        margin-top: 5px;
+        padding-top: 5px;
+        border-top: 1px solid var(--line);
+    }
+    .menu-title {
+        padding: 4px 10px;
+        overflow: hidden;
+        color: var(--muted);
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
     .cc-dialog {
         width: min(900px, 94vw);
