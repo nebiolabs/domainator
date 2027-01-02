@@ -71,6 +71,14 @@ def _menu(page, point):
     return page.eval_on_selector_all("#view-menu button:not(:disabled) .menu-label", "labels => labels.map(label => label.textContent)")
 
 
+def _resize(page, width, height):
+    """Resizes the window and waits until the page has seen it. The resize event arrives late,
+    and would close a menu opened before it."""
+    page.evaluate("() => { window.resizeSeen = false; window.addEventListener('resize', () => { window.resizeSeen = true; }, {once: true}); }")
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_function("() => window.resizeSeen")
+
+
 def _run(page, label):
     page.locator("#view-menu button").filter(has=page.get_by_text(label, exact=True)).click()
     assert not page.is_visible("#view-menu")
@@ -252,7 +260,7 @@ def test_menu_closes_and_stays_in_the_window(open_view):
     assert _selected(page) == []
 
     box = page.locator("#tree-canvas").bounding_box()
-    page.set_viewport_size({"width": int(box["x"] + box["width"]), "height": 500})
+    _resize(page, int(box["x"] + box["width"]), 500)
     page.evaluate("viewerCanvas().scrollIntoView({block: 'end'})")
     box = page.locator("#tree-canvas").bounding_box()
     _menu(page, (box["x"] + box["width"] - 4, min(496, box["y"] + box["height"] - 4)))
@@ -354,7 +362,7 @@ def test_side_menu_from_the_keyboard_and_at_the_edge(open_view):
 
     # Without room on the right, the side menu opens on the left. It closes when the pointer
     # rests on another command.
-    page.set_viewport_size({"width": int(box[2]), "height": 1000})
+    _resize(page, int(box[2]), 1000)
     page.evaluate("viewerCanvas().scrollIntoView({block: 'center'})")
     right = page.evaluate("Math.min(window.innerWidth, viewerCanvas().getBoundingClientRect().right) - 15")
     _menu(page, (right, _corner(page)[1]))
